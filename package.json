@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "npm run dev -w apps/web",
     "build": "npm run build -w apps/web",
-    "typecheck": "npm run typecheck -w apps/web"
+    "typecheck": "npm run typecheck -w apps/web",
+    "dev:server": "cd apps/server && uv run uvicorn github_weekly.main:app --host 127.0.0.1 --port 3001 --workers 1",
+    "setup": "npm install && cd apps/server && uv sync"
   }
 }

@@ -1,6 +1,6 @@
 # GitHub Weekly 数据库详细设计 V1.0
 
-状态：总体方案已由用户确认；详细设计为开发基线，待实际迁移和 POC 验证。
+状态：总体方案已由用户确认；详细设计为开发基线，待实际迁移和 正式开发测试验证。
 依据：[PRD DEC-01～91、DATA-01～14](../product/PRD-V1.md)、[后端架构](backend-architecture.md)、[代码规范](../standards/backend-coding-standard.md)。
 全新周榜数据库，不兼容日榜。SQLite + SQLAlchemy 2.x + aiosqlite + Alembic，单实例、单 Worker。7 个数据域、23 张业务表，不含 alembic_version。禁止将密钥存入业务库。
 
@@ -178,7 +178,7 @@ erDiagram
 
 ## 12. SQLite、迁移及恢复
 
-WAL、synchronous=FULL、foreign_keys=ON、busy_timeout=5000（初始参数，POC 验证）；连接级 PRAGMA 每连接设置。单数据目录 OS 文件锁，第二实例拒绝业务。数据库损坏进入维护，磁盘不足拒绝不安全写入，不自动删除历史。
+WAL、synchronous=FULL、foreign_keys=ON、busy_timeout=5000（初始参数，正式开发测试验证）；连接级 PRAGMA 每连接设置。单数据目录 OS 文件锁，第二实例拒绝业务。数据库损坏进入维护，磁盘不足拒绝不安全写入，不自动删除历史。
 运行目录 database/github_weekly.sqlite3、backups/auto、backups/manual、recovery/restore-journal.json、secrets、logs、runtime/instance.lock；全部运行数据不入 Git。
 Alembic 初始 revision 创建23表、约束、索引、触发器；无旧日榜迁移。升级前一致性备份，验证 integrity_check、foreign_key_check、schema revision 及业务不变量。禁止启动时 create_all 替代迁移。
 使用 SQLite Backup API 生成一致性副本，不能仅复制活跃主库文件。ZIP 含 DB+manifest（格式、schema、时间、大小、SHA256），不含密钥；检查路径穿越、大小及兼容版本。恢复：校验→确认→外部维护日志→暂停调度/安全结束写入→前置备份→暂存校验/迁移→关闭连接并安全替换→重新打开校验→中断备份内运行任务→清除旧密钥引用绑定并要求重新配置→新 data_epoch→登记结果→解除维护。失败回滚并验证，回滚失败保持维护。外部日志阶段须支持任意步骤崩溃恢复，不能将未验证的混合文件开放业务。
