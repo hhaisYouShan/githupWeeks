@@ -254,3 +254,88 @@ export interface EventData {
   message: string | null;
   generation: Generation | null;
 }
+
+export type TaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type TaskType = "collection" | "metadata_refresh" | "readme_refresh" | "introduction_generate" | "chat_generate" | "backup" | "restore";
+export interface Task {
+  id: string;
+  task_type: TaskType;
+  status: TaskStatus;
+  trigger_type: string;
+  period_id: string | null;
+  repository_id: string | null;
+  parent_task_id: string | null;
+  scheduled_at: number | null;
+  available_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  retry: ActionGate;
+}
+export interface TaskAttempt {
+  id: string;
+  attempt_no: number;
+  status: TaskStatus;
+  budget_kind: "none" | "initial" | "retry";
+  started_at: number;
+  fetched_at: number | null;
+  committed_at: number | null;
+  finished_at: number | null;
+  duration_ms: number | null;
+  error_code: string | null;
+}
+export interface TaskDetail {
+  task: Task;
+  attempts: Array<TaskAttempt>;
+  raw_data_ids: Array<string>;
+  snapshot_id: string | null;
+  raw_item_count: number | null;
+  parsed_item_count: number | null;
+  unique_item_count: number | null;
+  validation_status: "pending" | "passed" | "failed";
+  recovery_message: string | null;
+}
+export interface TaskEvent {
+  id: number;
+  attempt_id: string | null;
+  event_type: string;
+  level: string;
+  message: string;
+  created_at: number;
+  details: Record<string, unknown>;
+}
+export interface RawData {
+  id: string;
+  source_url: string;
+  http_status: number;
+  content_type: string | null;
+  content_hash: string;
+  content_size: number;
+  fetched_at: number;
+  text: string;
+}
+export interface CollectionOverview {
+  current_period: Period | null;
+  next_scheduled_at: number | null;
+  last_collection: Task | null;
+  active_collection: Task | null;
+  manual_collection: ActionGate;
+  retry_remaining: number;
+  metadata: WorkCounts;
+  introductions: WorkCounts;
+}
+export interface WorkCounts {
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  partial: number;
+}
+export interface TaskAccepted {
+  task_id: string;
+  status: TaskStatus;
+}
+export interface BatchAccepted {
+  task_ids: Array<string>;
+}
