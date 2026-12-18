@@ -30,7 +30,9 @@ function currentProject() {
   return project ? { project, index } : undefined;
 }
 
-const filters = ['全部项目', '首次上榜', '连续上榜'];
+const filters = ['全部项目', '首次上榜', '连续上榜', '再次上榜', '状态不确定'];
+const appearances = ['all', 'first', 'consecutive', 'returning', 'uncertain'];
+const scenarios = ['正常展示', '加载中', '加载失败', '空榜单'];
 const orders = ['默认排名', '本周新增', '总 Stars', 'Forks'];
 
 function Selector({ label, icon, value, items, onSelect }: {
@@ -61,6 +63,13 @@ export default function App() {
   const onBoard = page === 'weekly';
   const inSaved = page === 'saved';
   const [filter, setFilter] = useState(0);
+  const [scenario, setScenario] = useState(0);
+  const [summaryOverrides, setSummaryOverrides] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (scenario !== 1) return;
+    const timer = window.setTimeout(() => setScenario(0), 900);
+    return () => window.clearTimeout(timer);
+  }, [scenario]);
   const [language, setLanguage] = useState('全部语言');
   const [order, setOrder] = useState(0);
   const [query, setQuery] = useState('');
@@ -113,7 +122,7 @@ export default function App() {
   }, []);
 
   function reset() {
-    setFilter(0); setQuery(''); setLanguage('全部语言'); setOrder(0);
+    setFilter(0); setQuery(''); setLanguage('全部语言'); setOrder(0); setScenario(0);
   }
 
   function openProject(project: Entry) {
@@ -148,11 +157,11 @@ export default function App() {
 
   const data = inSaved ? boards[0].filter(p => saved.includes(p.repo)) : boards[week];
   const choices = ['全部语言', ...new Set(data.map(p => p.language))];
-  const counts = [data.length, data.filter(p => p.first).length, data.filter(p => p.streak > 1).length];
+  const counts = appearances.map((a, i) => i === 0 ? data.length : data.filter(p => p.appearance === a).length);
   const keyword = query.trim().toLowerCase();
   const matches = (p: Entry) => [p.repo, p.language, p.description].join(' ').toLowerCase().includes(keyword);
   const visible = data.filter(p => matches(p) && (language === '全部语言' || p.language === language)
-    && (!filter || (filter === 1 ? p.first : p.streak > 1)));
+    && (!filter || p.appearance === appearances[filter]));
   const field = (['rank', 'gain', 'stars', 'forks'] as const)[order];
   if (order) visible.sort((a,b) => b[field] - a[field]);
 
@@ -219,12 +228,14 @@ export default function App() {
                 <button title="上一周" aria-label="上一周" disabled={week === weeks.length - 1} onClick={() => navigate('weekly', week + 1)}><Icon name="prev" size={16}/></button>
                 <Selector icon="calendar" label="选择周榜" items={weeks} value={week} onSelect={i => navigate('weekly', i)}/>
                 <button title="下一周" aria-label="下一周" disabled={!week} onClick={() => navigate('weekly', week - 1)}><Icon name="next" size={16}/></button>
-                <span>{archive[week].status === '延迟采集' ? '延迟采集 · 14:32' : '每周一 09:00 更新'}</span>
+                <span>{archive[week].status} · {archive[week].collectedAt ? archive[week].collectedAt + ' 北京时间 · ' + boards[week].length + ' 个项目（模拟）' : '未保存榜单'}</span>
               </div> : <p>{inSaved ? '已收藏 ' + saved.length + ' 个项目' : '共 ' + missed.length + ' 周未保存榜单 · 演示记录'}</p>}
             </div>
           </section>
           <main className="wrap">
             {gap ? <Gaps week={onBoard ? week : undefined} navigate={navigate}/> : <>
+              {onBoard && <div className="demo-scenario"><label>演示状态 <select value={scenario} onChange={e => setScenario(Number(e.target.value))}>{scenarios.map((label, i) => <option key={label} value={i}>{label}</option>)}</select></label></div>}
+              {onBoard && scenario !== 0 ? <section className="empty" role="status">{scenario === 1 ? <p>正在加载榜单…</p> : scenario === 2 ? <><p>榜单加载失败（模拟）</p><button onClick={() => setScenario(1)}>重新加载</button></> : <><p>本周暂无项目（模拟）</p><button onClick={() => setScenario(0)}>恢复演示榜单</button></>}</section> : <>
               <div className="toolbar">
                 <div className="filter">
                   {filters.map((item, i) => <button key={item} aria-pressed={filter === i}
@@ -236,6 +247,8 @@ export default function App() {
               {visible.map(project => {
                 const [owner, name] = project.repo.split('/');
                 const details = () => openProject(project);
+                const summaryKey = archive[week].date + '/' + project.repo;
+                const summaryStatus = summaryOverrides[summaryKey] || project.summaryStatus;
                 return <article key={project.repo}>
                   <div className={'rank' + (project.rank <= 3 ? ' top' : '')}>{String(project.rank).padStart(2, '0')}</div>
                   <button className="avatar" aria-label={'查看 ' + name} onClick={details}><Logo owner={owner}/></button>
@@ -243,9 +256,9 @@ export default function App() {
                     <div className="repo">
                       <button onClick={details}>{name}</button>
                       <span className="owner">{owner}</span>
-                      {project.first ? <small className="new" title="首次上榜">NEW</small> : <small>{project.streak > 1 ? '连续 ' + project.streak + ' 周' : '再次上榜'}</small>}
+                      {project.appearance === 'first' ? <small className="new">首次观察到上榜</small> : <small>{project.appearance === 'consecutive' ? (project.streakUncertain ? '至少连续 ' : '连续 ') + project.streak + ' 周' : project.appearance === 'uncertain' ? '上榜状态不确定' : '再次上榜'}</small>}
                     </div>
-                    <p onClick={details}>{project.description}</p>
+                    {summaryStatus === 'ready' ? <p onClick={details}>{project.description}</p> : <p className="summary-state">{summaryStatus === 'pending' ? '中文介绍生成中（模拟）' : '中文介绍生成失败（模拟）'} <button onClick={() => setSummaryOverrides(old => ({...old, [summaryKey]: 'ready'}))}>{summaryStatus === 'pending' ? '模拟生成完成' : '模拟重试'}</button></p>}
                     <Metrics project={project}/>
                   </div>
                   <div className="actions">
@@ -258,8 +271,9 @@ export default function App() {
                   </div>
                 </article>;
               })}
+              </>}
             </>}
-            {!gap && !visible.length &&
+            {!gap && (!onBoard || scenario === 0) && !visible.length &&
               <div className="empty">
                 {inSaved && !saved.length ? <><p>还没有收藏项目</p><button onClick={() => navigate('weekly')}>浏览每周榜单</button></>
                   : <><p>没有匹配的项目</p><button onClick={reset}>清除筛选</button></>}
