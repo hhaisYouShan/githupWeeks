@@ -22,3 +22,11 @@ def test_placeholder_is_not_success() -> None:
 def test_invalid_page() -> None:
     client = TestClient(create_app(), base_url="http://localhost")
     assert client.get("/api/v1/favorites?page=0").status_code == 422
+
+
+def test_binary_and_event_contract() -> None:
+    schema = create_app().openapi()
+    assert set(schema["paths"]["/api/v1/events"]["get"]["responses"]["200"]["content"]) == {"text/event-stream"}
+    assert "EventData" in schema["components"]["schemas"]
+    assert "application/zip" in schema["paths"]["/api/v1/backups/{backup_id}/download"]["get"]["responses"]["200"]["content"]
+    assert schema["x-error-codes"]["NOT_IMPLEMENTED"] == 501

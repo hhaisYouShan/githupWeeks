@@ -15,6 +15,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --python 3.13
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sh src/services/generated/generate.sh
+        working-directory: apps/web
+      - run: npm install && npm run typecheck
+        working-directory: apps/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-generated
+          path: |
+            apps/web/src/services/generated/openapi.json
+            apps/web/src/services/generated/schema.d.ts
       - run: uv run pytest
       - run: uv run python -c "from github_weekly.main import app; print(len(app.openapi()['paths']))"
       - run: uv run ruff check .

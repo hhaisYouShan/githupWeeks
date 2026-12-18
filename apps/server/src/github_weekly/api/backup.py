@@ -3,6 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, File, UploadFile, Query
+from starlette.responses import Response
 from .errors import NotImplementedAPI
 from .schemas import (
     Backup,
@@ -46,13 +47,13 @@ async def get_backup(backup_id: UUID) -> Envelope[Backup]:
     raise NotImplementedAPI()
 
 
-@router.get("/backups/{backup_id}/download", operation_id="download_backup", summary="下载 ZIP", response_model=None, responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
+@router.get("/backups/{backup_id}/download", operation_id="download_backup", summary="下载 ZIP", response_model=None, response_class=Response, responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
 async def download_backup(backup_id: UUID) -> None:
     """下载 ZIP。"""
     raise NotImplementedAPI()
 
 
-@router.get("/data/export", operation_id="export_data", summary="导出允许字段", response_model=None, responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
+@router.get("/data/export", operation_id="export_data", summary="导出允许字段", response_model=None, response_class=Response, responses={200: {"content": {"application/json": {"schema": {"type": "string", "format": "binary"}}, "text/csv": {"schema": {"type": "string", "format": "binary"}}}}})
 async def export_data(format: Literal['json','csv'] = 'json') -> None:
     """导出允许字段。"""
     raise NotImplementedAPI()
