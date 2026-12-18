@@ -280,3 +280,31 @@ form button { border-radius: 10px; padding: 9px; color: white; background: var(-
 .companion .chat-log { border: none; }
 .companion .welcome h3 { font-size: 19px; }
 .companion .prompts button { padding: 7px 6px; }
+
+/* D01: shared desktop interaction refinements */
+.weekly:not(.dark) { color-scheme: light; }
+.theme-control { position: relative; display: inline-grid; place-items: center; flex: none; cursor: pointer; }
+.theme-control select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.theme-control:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.theme-control:hover { background: var(--soft); color: var(--accent); }
+.theme-control option { background: var(--paper); color: var(--ink); }
+.info, .detail-title > div { min-width: 0; }
+.repo, .metrics { flex-wrap: wrap; }
+.repo button, .detail-title h1 { overflow-wrap: anywhere; text-align: left; }
+.sidebar { flex-shrink: 0; min-height: 0; }
+.timeline { min-height: 0; }
+.toolbar { flex-wrap: wrap; height: auto; min-height: 85px; padding: 16px 0; }
+.empty { padding: clamp(36px, 7vw, 96px) 16px; }
+.empty button, .offline p button { min-height: 34px; }
+.loading, .empty, .offline { overflow-wrap: anywhere; }
+.panel { min-height: 0; }
+.chat-log { min-height: 0; }
+@media (max-width: 1360px) {
+  .header-inner { padding-right: 12px; }
+  .brand { margin-right: 4px; }
+  .project-page { gap: 24px; }
+  .detail-title { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .weekly *, .weekly *::before, .weekly *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
