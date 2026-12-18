@@ -1,0 +1,164 @@
+export type PeriodStatus = "pending" | "success_normal" | "success_delayed" | "missed" | "exempt";
+export type IntroStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type FetchStatus = "pending" | "running" | "succeeded" | "failed" | "inaccessible" | "not_found" | "rate_limited" | "interrupted";
+export interface Envelope<T> {
+  data: T;
+  data_epoch: string | null;
+}
+export interface Page<T> {
+  items: Array<T>;
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+export interface Period {
+  id: string;
+  period_key: string;
+  period_start_date: string;
+  scheduled_at: number;
+  deadline_at: number;
+  status: PeriodStatus;
+  is_first_period: boolean;
+  initial_auto_used: boolean;
+  retry_used: number;
+  next_retry_at: number | null;
+  finalized_at: number | null;
+  snapshot_id: string | null;
+  project_count: number | null;
+}
+export interface Snapshot {
+  id: string;
+  period_id: string;
+  captured_at: number;
+  committed_at: number;
+  collection_type: "normal" | "delayed";
+  project_count: number;
+}
+export interface Metrics {
+  rank: number | null;
+  stars_total: number | null;
+  forks_total: number | null;
+  stars_period: number | null;
+  period_date: string | null;
+}
+export interface Introduction {
+  content: string | null;
+  content_version: number;
+  generation_status: IntroStatus;
+  stale: boolean;
+  generated_at: number | null;
+  error_code: string | null;
+}
+export interface Repository {
+  id: string;
+  github_repository_id: number | null;
+  owner: string;
+  name: string;
+  full_name: string;
+  url: string;
+  avatar_url: string | null;
+  description: string | null;
+  language: string | null;
+  license: string | null;
+  availability: "unknown" | "available" | "inaccessible" | "deleted";
+  metadata_updated_at: number | null;
+  introduction: Introduction;
+  metrics: Metrics;
+  favorite: boolean;
+  favorited_at: number | null;
+  appearance_count: number;
+  consecutive_count: number;
+  appearance_status: "first" | "continuous" | "again" | null;
+  last_seen_date: string | null;
+}
+export interface Weekly {
+  current_period: Period | null;
+  display_period: Period | null;
+  snapshot: Snapshot | null;
+  items: Array<Repository>;
+  languages: Array<LanguageCount>;
+  counts: AppearanceCounts;
+  previous_date: string | null;
+  next_date: string | null;
+  manual_collection: ActionGate;
+}
+export interface LanguageCount {
+  language: string | null;
+  count: number;
+}
+export interface AppearanceCounts {
+  all: number;
+  first: number;
+  continuous: number;
+  again: number;
+}
+export interface ActionGate {
+  allowed: boolean;
+  reason_code: string | null;
+  message: string | null;
+  confirmation_required: boolean;
+}
+export interface Archive {
+  periods: Array<Period>;
+}
+export interface SearchItem {
+  repository: Repository;
+  matches: Array<Match>;
+}
+export interface Match {
+  keyword: string;
+  field: string;
+  text: string;
+  start: number;
+  end: number;
+}
+export interface FavoriteState {
+  repository_id: string;
+  favorite: boolean;
+  favorited_at: number | null;
+}
+export interface Detail {
+  repository: Repository;
+  source_period: Period | null;
+  aliases: Array<string>;
+  readme: Readme;
+  metadata_fields: Array<MetadataField>;
+  chat_gate: ActionGate;
+}
+export interface Readme {
+  repository_id: string;
+  markdown: string | null;
+  content_version: number;
+  content_hash: string | null;
+  source_url: string | null;
+  file_path: string | null;
+  branch: string | null;
+  fetch_status: FetchStatus;
+  fetched_at: number | null;
+  checked_at: number | null;
+  usable_for_chat: boolean;
+  error_code: string | null;
+  active_task_id: string | null;
+}
+export interface MetadataField {
+  field_name: string;
+  fetch_status: FetchStatus;
+  value_observed_at: number | null;
+  last_checked_at: number | null;
+  error_code: string | null;
+}
+export interface History {
+  repository_id: string;
+  appearance_count: number;
+  consecutive_count: number;
+  best_rank: number | null;
+  first_seen_date: string | null;
+  last_seen_date: string | null;
+  points: Array<HistoryPoint>;
+}
+export interface HistoryPoint {
+  period: Period;
+  metrics: Metrics | null;
+  appearance_status: "first" | "continuous" | "again" | null;
+}
