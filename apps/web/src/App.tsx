@@ -9,6 +9,19 @@ import './App.css';
 
 const headings = { weekly: '每周开源榜单', saved: '我的收藏', missing: '漏采榜单' };
 
+type Theme = 'light' | 'dark' | 'system';
+function readTheme(): Theme {
+  const value = localStorage.getItem('weekly.theme');
+  return value === 'light' || value === 'dark' || value === 'system' ? value :
+    localStorage.getItem('weekly.dark') === null ? 'system' : localStorage.getItem('weekly.dark') === 'true' ? 'dark' : 'light';
+}
+function currentPage(): {page: Page; week: number} {
+  const hash = location.hash;
+  if (hash === '#/favorites') return {page: 'saved', week: 0};
+  if (hash === '#/missing') return {page: 'missing', week: 0};
+  const date = hash.startsWith('#/weekly/') ? hash.slice(9) : '';
+  return {page: 'weekly', week: Math.max(0, archive.findIndex(w => w.date === date))};
+}
 function currentProject() {
   if (!location.hash.startsWith('#/project/')) return;
   const [, , date, owner, name] = location.hash.split('/');
@@ -34,8 +47,8 @@ function Selector({ label, icon, value, items, onSelect }: {
 export default function App() {
   const [detail, setDetail] = useState(currentProject);
   const [collapsed, setCollapsed] = useState(false);
-  const [page, setPage] = useState<Page>('weekly');
-  const [week, setWeek] = useState(detail?.index ?? 0);
+  const [page, setPage] = useState<Page>(() => currentPage().page);
+  const [week, setWeek] = useState(detail?.index ?? currentPage().week);
   const returnPosition = useRef<number>();
   const onBoard = page === 'weekly';
   const inSaved = page === 'saved';
@@ -45,12 +58,25 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState<PanelState>();
   const [saved, setSaved] = useState<string[]>(() => JSON.parse(localStorage.getItem('weekly.saved') || '[]'));
-  const [dark, setDark] = useState(() => localStorage.getItem('weekly.dark') === 'true');
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = theme === 'dark' || (theme === 'system' && systemDark);
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const change = () => setSystemDark(media.matches);
+    media.addEventListener('change', change);
+    change();
+    return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    localStorage.setItem('weekly.theme', theme);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }, [theme, dark]);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
     function focusSearch(e: KeyboardEvent) {
       if (!search.current || document.querySelector('dialog[open]') || document.activeElement === search.current) return;
-      if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
+      if ((e.key === '/' && !((e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable=true]'))) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
         e.preventDefault();
         search.current?.focus();
       }
@@ -59,6 +85,10 @@ export default function App() {
       const project = currentProject();
       setPanel(undefined);
       setDetail(project);
+      if (!project) {
+        const route = currentPage();
+        setPage(route.page); setWeek(route.week);
+      }
       requestAnimationFrame(() => window.scrollTo(0, project ? 0 : returnPosition.current ?? 0));
     }
     window.addEventListener('popstate', onHistory);
@@ -87,10 +117,11 @@ export default function App() {
   }
 
   function navigate(target: Page, index = 0) {
-    if (detail) {
-      history.replaceState(null, '', '#');
-      setDetail(undefined);
-    }
+    const hash = target === 'saved' ? '#/favorites' : target === 'missing' ? '#/missing' : '#/weekly/' + archive[index].date;
+    if (location.hash !== hash) history.pushState(null, '', hash);
+    setDetail(undefined);
+    setPanel(undefined);
+    returnPosition.current = undefined;
     setPage(target); setWeek(index); reset();
     window.scrollTo(0, 0);
   }
@@ -147,9 +178,12 @@ export default function App() {
           </div>
         </>}
         <a className="source" href="https://github.com/trending?since=weekly" target="_blank" rel="noreferrer">GitHub Trending <Icon name="link" size={14}/></a>
-        <button className="icon-button" title="切换主题" aria-label="切换主题" onClick={() => {
-          setDark(!dark); localStorage.setItem('weekly.dark', String(!dark));
-        }}><Icon name={dark ? 'sun' : 'moon'} size={20}/></button>
+        <label className="theme-control icon-button" title="主题设置">
+          <Icon name={dark ? 'moon' : 'sun'} size={20}/>
+          <select aria-label="主题设置" value={theme} onChange={e => setTheme(e.target.value as Theme)}>
+            <option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option>
+          </select>
+        </label>
         <button className="icon-button" aria-label="设置" title="设置"
           onClick={() => setPanel({ view: 'settings' })}><Icon name="settings" size={20}/></button>
       </div>
