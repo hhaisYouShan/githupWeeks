@@ -165,7 +165,7 @@ export const archive = dates.map((date, index) => {
   const [year, month, day] = date.split('-');
   const short = Number(month) + ' 月 ' + day + ' 日';
   const status = !snapshots[date] ? '漏采' : date === '2026-11-30' ? '延迟采集' : '已采集';
-  return { date, year, month, short, status, index, title: year + ' 年 ' + short };
+  return { date, year, month, short, status, collectedAt: status === '漏采' ? null : date + (status === '延迟采集' ? ' 14:32' : ' 09:00'), index, title: year + ' 年 ' + short };
 });
 export const weeks = archive.map(w => w.title);
 export const missed = archive.filter(w => w.status === '漏采');
@@ -176,8 +176,14 @@ export const boards = dates.map((date, offset) => {
     let streak = 1;
     while (snapshots[dates[offset + streak]]?.includes(id)) streak++;
     const first = !dates.slice(offset + 1).some(d => snapshots[d]?.includes(id));
+    const older = dates.slice(offset + 1);
+    const previous = older[0];
+    const uncertain = Boolean(previous && !snapshots[previous]) || (first && older.some(d => !snapshots[d]));
+    const appearance = streak > 1 ? 'consecutive' : uncertain ? 'uncertain' : first ? 'first' : 'returning';
+    const summaryStatus = offset === 0 && i === 1 ? 'pending' : offset === 0 && i === 2 ? 'failed' : 'ready';
     return {
-      ...p, rank: i + 1, first, streak,
+      ...p, rank: i + 1, first, streak, appearance, summaryStatus,
+      streakUncertain: Boolean(dates[offset + streak] && !snapshots[dates[offset + streak]]),
       stars: Math.round(p.stars * (1 - .012 * offset)),
       forks: Math.round(p.forks * (1 - .01 * offset)),
       gain: Math.round(p.gain * (1 - offset * .04)),
