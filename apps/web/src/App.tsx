@@ -50,6 +50,14 @@ export default function App() {
   const [page, setPage] = useState<Page>(() => currentPage().page);
   const [week, setWeek] = useState(detail?.index ?? currentPage().week);
   const returnPosition = useRef<number>();
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  function notify(message: string) {
+    window.clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2200);
+  }
   const onBoard = page === 'weekly';
   const inSaved = page === 'saved';
   const [filter, setFilter] = useState(0);
@@ -88,6 +96,11 @@ export default function App() {
       if (!project) {
         const route = currentPage();
         setPage(route.page); setWeek(route.week);
+        if (returnPosition.current === undefined) {
+          setFilter(0); setQuery(''); setLanguage('全部语言'); setOrder(0);
+        }
+      } else {
+        setWeek(project.index);
       }
       requestAnimationFrame(() => window.scrollTo(0, project ? 0 : returnPosition.current ?? 0));
     }
@@ -130,6 +143,7 @@ export default function App() {
     const next = saved.includes(repo) ? saved.filter(r => r !== repo) : [repo, ...saved];
     setSaved(next);
     localStorage.setItem('weekly.saved', JSON.stringify(next));
+    notify(next.includes(repo) ? '已收藏项目' : '已取消收藏');
   }
 
   const data = inSaved ? boards[0].filter(p => saved.includes(p.repo)) : boards[week];
@@ -257,6 +271,7 @@ export default function App() {
         </div>
       </div>
     </div>
+    {toast && !panel && <div className="weekly-toast" role="status">{toast}</div>}
     {panel && <Panel state={panel} close={() => setPanel(undefined)} detail={openProject} bookmark={bookmark}/>}
   </div>;
 }
