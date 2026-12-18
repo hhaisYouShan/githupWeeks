@@ -10,6 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from github_weekly.api.errors import APIError, api_error_handler, http_error_handler, validation_handler
 from github_weekly.api.middleware import RequestMiddleware
+from github_weekly.api.openapi import install_openapi
 from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
@@ -66,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(APIError, api_error_handler)
     app.add_exception_handler(RequestValidationError, validation_handler)
     app.add_exception_handler(HTTPException, http_error_handler)
+    install_openapi(app)
     return app
 
 
