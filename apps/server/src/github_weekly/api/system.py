@@ -1,8 +1,7 @@
 """system 模块接口契约，业务实现后替换明确的 501 占位。"""
 
 
-from fastapi import APIRouter
-from .errors import NotImplementedAPI
+from fastapi import APIRouter, Request
 from .schemas import (
     Envelope,
     ErrorResponse,
@@ -13,6 +12,7 @@ router = APIRouter(tags=["system"], responses={400: {"model": ErrorResponse}, 40
 
 
 @router.get("/system/status", operation_id="system_status", summary="系统维护状态及数据代次", response_model=Envelope[SystemStatus])
-async def system_status() -> Envelope[SystemStatus]:
+async def system_status(request: Request) -> Envelope[SystemStatus]:
     """系统维护状态及数据代次。"""
-    raise NotImplementedAPI()
+    runtime = request.app.state.runtime
+    return Envelope(data=SystemStatus(data_epoch=runtime.data_epoch, ready=runtime.ready, maintenance_mode=runtime.maintenance_reason is not None, maintenance_reason=runtime.maintenance_reason, active_restore_id=None, missing_credentials=[]), data_epoch=runtime.data_epoch)
