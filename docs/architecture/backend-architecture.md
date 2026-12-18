@@ -145,8 +145,8 @@ scripts/
 | BA-01 | 总体架构 | CONFIRMED |
 | BA-02 | 技术栈 | CONFIRMED |
 | BA-03 | 核心 POC：真实采集、SQLite 事务与任务恢复、DeepSeek/Ollama、SSE | PENDING |
-| BA-04 | ER 图及 Schema | PENDING |
-| BA-05 | 迁移与事务 | PENDING |
+| BA-04 | ER 图及 Schema | DESIGNED（逻辑设计已确认，物理验证待执行） |
+| BA-05 | 迁移与事务 | DESIGNED（策略已设计，迁移实现及测试待执行） |
 | BA-06 | 采集详细设计 | PENDING |
 | BA-07 | 调度及状态机 | PENDING |
 | BA-08 | 身份归并与增强 | PENDING |
@@ -163,3 +163,7 @@ BA 编号仅为架构工作跟踪，不替换现有开发任务编号。正式�
 ## 11. 后端工程与代码规范
 
 开发及验收必须遵循 [后端工程与代码规范 V1.0](../standards/backend-coding-standard.md)（STD-01～STD-14）。日志与中文注释为重点强制要求；统一采用 structlog 结构化日志及 Google Style Docstring。不纳入 Git 提交规范。
+
+## 12. 数据库详细设计
+
+已确认七个数据域、23张业务表，详见 [数据库详细设计 V1.0](database-design.md)。逻辑字段、约束、索引、事务、迁移与恢复策略以该文档为准。BA-03 POC、实际 ORM、迁移及运行验收尚未完成。
