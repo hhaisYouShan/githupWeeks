@@ -68,7 +68,7 @@ const logos: Record<string, [string, React.ReactNode]> = {
 };
 
 export function Logo({ owner }: { owner: string }) {
-  const [color, mark] = logos[owner];
+  const [color, mark] = Object.prototype.hasOwnProperty.call(logos, owner) ? logos[owner] : ['#68717f', owner.slice(0, 2).toUpperCase() || '?'];
   return <span aria-hidden="true" className="logo" style={{ backgroundColor: color }}>
     {typeof mark === 'string' ? mark : <svg viewBox="0 0 64 64">{mark}</svg>}
   </span>;
@@ -82,7 +82,7 @@ const number = (n: number) => n.toLocaleString('en-US');
 
 export function Metrics({ project }: { project: Entry }) {
   return <div className="metrics">
-    <span><i style={{ background: languages[project.language] }}/>{project.language}</span>
+    <span><i style={{ background: languages[project.language] || '#949ca9' }}/>{project.language}</span>
     <span title="Stars"><Icon name="star" size={16}/>{number(project.stars)}</span>
     <span title="Forks"><Icon name="fork" size={16}/>{number(project.forks)}</span>
     <span className="gain"><Icon name="trend" size={17}/>+{number(project.gain)} <span>本周新增</span></span>
