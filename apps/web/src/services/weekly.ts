@@ -7,7 +7,7 @@ export const weeklyService={
  search:(q:string,page:number,signal?:AbortSignal)=>request<Page<SearchItem>>('/search',{query:{q,page},signal}),
  favorites:(page:number,signal?:AbortSignal)=>request<Page<Repository>>('/favorites',{query:{page},signal}),
  favorite:(id:string,enabled:boolean)=>request<FavoriteState>('/repositories/'+encodeURIComponent(id)+'/favorite',{method:enabled?'PUT':'DELETE'}),
- resolve:(owner:string,name:string,signal?:AbortSignal)=>request<Detail>('/repositories/resolve',{query:{owner,name},signal}),
+ resolve:(owner:string,name:string,signal?:AbortSignal,period_date?:string)=>request<Detail>('/repositories/resolve',{query:{owner,name,period_date},signal}),
  history:(id:string,signal?:AbortSignal)=>request<History>('/repositories/'+encodeURIComponent(id)+'/history',{signal}),
  readme:(id:string,signal?:AbortSignal)=>request<Readme>('/repositories/'+encodeURIComponent(id)+'/readme',{signal}),
 };
