@@ -1,7 +1,7 @@
 # 基础工程收尾状态
 
-- INF-01：CI 执行 uv sync，生成锁文件作为 artifact；尚未取得并提交锁文件。
-- INF-02/03/04：CI 执行 OpenAPI、pytest、Ruff、Pyright；结果待核验，不宣称通过。
+- INF-01：工程治理已生成并纳入 uv.lock；CI 使用 uv sync --locked。运行及质量检查结果独立记录于工程治理文档。
+- INF-02/03/04：工程治理实测 OpenAPI 生成及 pytest（18 passed）通过；Ruff lint、format 与 Pyright 存在既有失败，详见 [工程治理记录](project-structure-governance.md)。CI 门禁继续保留。
 - INF-05/06：统一异常、请求 ID、路由模板日志，不记录请求正文。
 - INF-07/08：生命周期创建目录，跨进程独占锁，退出释放；数据库初始化仍属第二阶段。
 - INF-09：系统 keyring 适配器，按数据目录隔离，不提供明文降级；真实系统 keyring 可用性待验证。

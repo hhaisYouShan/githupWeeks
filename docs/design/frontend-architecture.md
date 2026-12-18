@@ -6,11 +6,11 @@
 React 19、TypeScript strict、Vite、React Router、Zustand、TanStack Query、CSS Modules/CSS Variables、Lucide React、React Markdown（禁用原始 HTML，过滤 URL）、MSW、ESLint、Prettier、Vitest、Playwright。
 
 ## 工程边界
-新版前端直接使用 apps/web，独立安装、启动、构建。旧日榜工程及其业务代码、接口、数据不保留；实际清理尚待执行。保留新版周榜视觉参考。
+新版前端直接使用 apps/web，固定 Node.js 22 LTS，使用 npm 和独立 package-lock.json 安装、启动、构建。根目录 Makefile 统一编排，不使用 npm workspace。旧日榜工程及其业务代码、接口、数据不保留；实际清理尚待执行。保留新版周榜视觉参考。
 src/app：路由、Provider、布局、全局错误边界。
 src/shared：设计令牌、按钮、表单、弹窗、Toast、分页、空态、错误态、格式化。
 src/domain：Repository ID、周期快照、采集执行、资料、介绍、会话、配置类型及纯业务函数。
-src/services：接口契约与请求适配器；UI 不直接访问 fixtures。
+src/services：接口契约与请求适配器；UI 不直接访问 fixtures。src/services/generated 存放按需生成的 OpenAPI、TypeScript 类型及客户端；模板与生成脚本纳入 Git，产物不提交。
 src/mocks：固定样例、MSW handlers、异常场景及模拟时钟。
 src/features：weekly、archive、search、favorites、project、assistant、collection、settings。
 src/tests：领域规则、组件、路由和端到端测试。
