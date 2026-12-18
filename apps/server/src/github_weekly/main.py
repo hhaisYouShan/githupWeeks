@@ -5,6 +5,10 @@ from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+
+from github_weekly.api.errors import NotImplementedAPI, not_implemented_handler, validation_handler
+from github_weekly.api.router import router as api_router
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from github_weekly.bootstrap.config import Settings
@@ -31,6 +35,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="GitHub Weekly", version="0.1.0", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     app.include_router(router)
+    app.include_router(api_router)
+    app.add_exception_handler(NotImplementedAPI, not_implemented_handler)
+    app.add_exception_handler(RequestValidationError, validation_handler)
     return app
 
 

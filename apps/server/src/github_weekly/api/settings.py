@@ -1,0 +1,110 @@
+"""settings 模块接口契约，业务实现后替换明确的 501 占位。"""
+
+from datetime import date
+from uuid import UUID
+from fastapi import APIRouter
+from .errors import NotImplementedAPI
+from .schemas import (
+    CollectionSettings,
+    ConnectionResult,
+    Deleted,
+    Envelope,
+    ErrorResponse,
+    GeneralSettings,
+    GeneralUpdate,
+    GithubSettings,
+    GithubTest,
+    GithubUpdate,
+    ModelConfig,
+    ModelDelete,
+    ModelDraft,
+    ModelSelection,
+    ModelTest,
+    ModelUpdate,
+)
+
+router = APIRouter(tags=["settings"], responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 429: {"model": ErrorResponse}, 500: {"model": ErrorResponse}, 501: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
+
+
+@router.get("/settings/general", operation_id="get_general", summary="常规配置", response_model=Envelope[GeneralSettings])
+async def get_general() -> Envelope[GeneralSettings]:
+    """常规配置。"""
+    raise NotImplementedAPI()
+
+
+@router.put("/settings/general", operation_id="update_general", summary="保存常规配置", response_model=Envelope[GeneralSettings])
+async def update_general(body: GeneralUpdate) -> Envelope[GeneralSettings]:
+    """保存常规配置。"""
+    raise NotImplementedAPI()
+
+
+@router.get("/settings/github", operation_id="get_github", summary="GitHub 掩码配置", response_model=Envelope[GithubSettings])
+async def get_github() -> Envelope[GithubSettings]:
+    """GitHub 掩码配置。"""
+    raise NotImplementedAPI()
+
+
+@router.put("/settings/github", operation_id="update_github", summary="保存或清除 Token", response_model=Envelope[GithubSettings])
+async def update_github(body: GithubUpdate) -> Envelope[GithubSettings]:
+    """保存或清除 Token。"""
+    raise NotImplementedAPI()
+
+
+@router.post("/settings/github/test", operation_id="test_github", summary="测试草稿不保存", response_model=Envelope[ConnectionResult])
+async def test_github(body: GithubTest) -> Envelope[ConnectionResult]:
+    """测试草稿不保存。"""
+    raise NotImplementedAPI()
+
+
+@router.get("/settings/collection", operation_id="get_collection_settings", summary="只读采集规则", response_model=Envelope[CollectionSettings])
+async def get_collection_settings() -> Envelope[CollectionSettings]:
+    """只读采集规则。"""
+    raise NotImplementedAPI()
+
+
+@router.get("/settings/models", operation_id="list_models", summary="模型列表", response_model=Envelope[list[ModelConfig]])
+async def list_models() -> Envelope[list[ModelConfig]]:
+    """模型列表。"""
+    raise NotImplementedAPI()
+
+
+@router.post("/settings/models", operation_id="create_model", summary="添加模型", response_model=Envelope[ModelConfig], status_code=201)
+async def create_model(body: ModelDraft) -> Envelope[ModelConfig]:
+    """添加模型。"""
+    raise NotImplementedAPI()
+
+
+@router.post("/settings/models/test", operation_id="test_model", summary="测试草稿不保存", response_model=Envelope[ConnectionResult])
+async def test_model(body: ModelTest) -> Envelope[ConnectionResult]:
+    """测试草稿不保存。"""
+    raise NotImplementedAPI()
+
+
+@router.get("/settings/models/selection", operation_id="get_model_selection", summary="默认及介绍模型", response_model=Envelope[ModelSelection])
+async def get_model_selection() -> Envelope[ModelSelection]:
+    """默认及介绍模型。"""
+    raise NotImplementedAPI()
+
+
+@router.put("/settings/models/selection", operation_id="update_model_selection", summary="保存默认及介绍模型", response_model=Envelope[ModelSelection])
+async def update_model_selection(body: ModelSelection) -> Envelope[ModelSelection]:
+    """保存默认及介绍模型。"""
+    raise NotImplementedAPI()
+
+
+@router.get("/settings/models/{model_id}", operation_id="get_model", summary="模型配置详情", response_model=Envelope[ModelConfig])
+async def get_model(model_id: UUID) -> Envelope[ModelConfig]:
+    """模型配置详情。"""
+    raise NotImplementedAPI()
+
+
+@router.put("/settings/models/{model_id}", operation_id="update_model", summary="修改或清除密钥", response_model=Envelope[ModelConfig])
+async def update_model(model_id: UUID, body: ModelUpdate) -> Envelope[ModelConfig]:
+    """修改或清除密钥。"""
+    raise NotImplementedAPI()
+
+
+@router.delete("/settings/models/{model_id}", operation_id="delete_model", summary="删除模型并处理默认引用", response_model=Envelope[Deleted])
+async def delete_model(model_id: UUID, body: ModelDelete) -> Envelope[Deleted]:
+    """删除模型并处理默认引用。"""
+    raise NotImplementedAPI()
