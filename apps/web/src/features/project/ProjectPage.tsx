@@ -1,5 +1,6 @@
 import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';
 import {useParams,useSearchParams} from 'react-router-dom';
+import AssistantPanel from '../assistant/AssistantPanel';
 import Markdown from 'react-markdown';
 import {weeklyService} from '../../services/weekly';
 import {Button,State} from '../../shared/WeeklyUI';
@@ -23,5 +24,5 @@ export default function ProjectPage(){
   if(detail.isPending)return <State kind="loading" title="加载项目详情"/>;
   if(detail.isError)return <State kind="error" title={detail.error.message} retry={()=>void detail.refetch()}/>;
   const {repository:r,chat_gate}=detail.data;
-  return <><h1>{r.full_name}</h1><p>{r.description}</p><p>{r.language??'未知语言'} · Stars {r.metrics.stars_total??'—'} · Forks {r.metrics.forks_total??'—'}</p><Button disabled={favorite.isPending} onClick={()=>favorite.mutate({id:r.id,enabled:!r.favorite})}>{r.favorite?'取消收藏':'收藏'}</Button>{favorite.isError&&<State kind="error" title={favorite.error.message}/>}<section><h2>项目介绍</h2><p>{r.introduction.content??'暂无介绍'}</p></section><ProjectHistory id={r.id}/><ProjectReadme id={r.id}/>{!chat_gate.allowed&&<p>{chat_gate.message??'暂不可使用 AI 助手'}</p>}</>;
+  return <><h1>{r.full_name}</h1><p>{r.description}</p><p>{r.language??'未知语言'} · Stars {r.metrics.stars_total??'—'} · Forks {r.metrics.forks_total??'—'}</p><Button disabled={favorite.isPending} onClick={()=>favorite.mutate({id:r.id,enabled:!r.favorite})}>{r.favorite?'取消收藏':'收藏'}</Button>{favorite.isError&&<State kind="error" title={favorite.error.message}/>}<section><h2>项目介绍</h2><p>{r.introduction.content??'暂无介绍'}</p></section><ProjectHistory id={r.id}/><ProjectReadme id={r.id}/><AssistantPanel key={r.id} repositoryId={r.id} allowed={chat_gate.allowed}/>{!chat_gate.allowed&&<p>{chat_gate.message??'暂不可使用 AI 助手'}</p>}</>;
 }

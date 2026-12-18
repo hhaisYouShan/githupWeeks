@@ -162,3 +162,95 @@ export interface HistoryPoint {
   metrics: Metrics | null;
   appearance_status: "first" | "continuous" | "again" | null;
 }
+
+export type Provider = "deepseek" | "ollama" | "openai_compatible";
+export type MessageStatus = "pending" | "streaming" | "succeeded" | "failed" | "stopped" | "interrupted";
+export type GenerationStatus = "queued" | "running" | "succeeded" | "failed" | "stopped" | "interrupted";
+export interface CursorPage<T> {
+  items: Array<T>;
+  next_cursor: number | null;
+  has_more: boolean;
+}
+export interface Session {
+  id: string;
+  repository_id: string;
+  title: string;
+  selected_model_id: string | null;
+  selected_model_name: string | null;
+  last_message_at: number | null;
+  created_at: number;
+  updated_at: number;
+  active_generation_id: string | null;
+  requires_model_selection: boolean;
+}
+export interface Message {
+  id: string;
+  session_id: string;
+  sequence_no: number;
+  role: "user" | "assistant";
+  content: string;
+  status: MessageStatus;
+  reply_to_message_id: string | null;
+  active_generation_id: string | null;
+  created_at: number;
+  updated_at: number;
+  sources: Array<ContextSource>;
+  model_name: string | null;
+}
+export interface ContextSource {
+  source_type: "repository" | "readme" | "description" | "introduction" | "message" | "system_prompt";
+  source_identifier: string;
+  source_version: string | null;
+  content_hash: string | null;
+  source_url: string | null;
+  included: boolean;
+  truncated: boolean;
+}
+export interface Generation {
+  id: string;
+  task_id: string;
+  session_id: string;
+  user_message_id: string;
+  assistant_message_id: string;
+  generation_type: "initial" | "regenerate";
+  status: GenerationStatus;
+  partial_content: string;
+  model_name: string;
+  context_truncated: boolean;
+  limited_context: boolean;
+  sources: Array<ContextSource>;
+  error_code: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+}
+export interface ModelConfig {
+  id: string;
+  name: string;
+  provider: Provider;
+  base_url: string;
+  model_name: string;
+  enabled: boolean;
+  key_configured: boolean;
+  key_mask: string | null;
+  parameters: Record<string, unknown>;
+  revision: number;
+  connection_status: "untested" | "succeeded" | "failed";
+  tested_at: number | null;
+  in_use: boolean;
+}
+export interface Deleted {
+  id: string;
+  deleted: boolean;
+}
+export interface EventData {
+  event_id: string;
+  data_epoch: string;
+  generation_id: string | null;
+  task_id: string | null;
+  status: string | null;
+  delta: string | null;
+  partial_content: string | null;
+  error_code: string | null;
+  message: string | null;
+  generation: Generation | null;
+}
