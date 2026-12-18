@@ -308,3 +308,16 @@ form button { border-radius: 10px; padding: 9px; color: white; background: var(-
 @media (prefers-reduced-motion: reduce) {
   .weekly *, .weekly *::before, .weekly *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* D01 shared feedback */
+.weekly-toast {
+  position: fixed; z-index: 10; top: 84px; left: 50%; transform: translateX(-50%);
+  max-width: 80vw; padding: 10px 20px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--paper); color: var(--ink);
+  box-shadow: 0 5px 20px #141a2520; pointer-events: none;
+}
+.weekly button:focus-visible, .weekly a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.weekly dialog { overscroll-behavior: contain; }
+.weekly .panel-header { flex-shrink: 0; }
+.weekly .loading, .weekly .empty { color: var(--muted); text-align: center; }
+.weekly .offline p:first-child { border: 1px solid var(--rule); }
