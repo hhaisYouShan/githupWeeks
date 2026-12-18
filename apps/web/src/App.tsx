@@ -1,0 +1,228 @@
+import { useEffect, useRef, useState } from 'react';
+import { GithubFilled } from '@ant-design/icons';
+import { Icon, Logo, Metrics } from './Artwork';
+import { archive, boards, missed, weeks, type Entry } from './weeklyData';
+import { Panel, type PanelState } from './Panel';
+import { Sidebar, Gaps, type Page } from './Archive';
+import { Detail } from './Detail';
+import './App.css';
+
+const headings = { weekly: '每周开源榜单', saved: '我的收藏', missing: '漏采榜单' };
+
+function currentProject() {
+  if (!location.hash.startsWith('#/project/')) return;
+  const [, , date, owner, name] = location.hash.split('/');
+  const index = archive.findIndex(w => w.date === date);
+  const project = boards[index]?.find(p => p.repo === owner + '/' + name);
+  return project ? { project, index } : undefined;
+}
+
+const filters = ['全部项目', '首次上榜', '连续上榜'];
+const orders = ['默认排名', '本周新增', '总 Stars', 'Forks'];
+
+function Selector({ label, icon, value, items, onSelect }: {
+  label: string; icon: 'calendar' | 'sort' | 'code'; value: number; items: string[]; onSelect: (index: number) => void;
+}) {
+  return <label className={'selector ' + icon}>
+    <Icon name={icon} size={17}/>{items[value]}<Icon name="down" size={14}/>
+    <select aria-label={label} value={value} onChange={e => onSelect(Number(e.target.value))}>
+      {items.map((s, i) => <option key={s} value={i}>{s}</option>)}
+    </select>
+  </label>;
+}
+
+export default function App() {
+  const [detail, setDetail] = useState(currentProject);
+  const [collapsed, setCollapsed] = useState(false);
+  const [page, setPage] = useState<Page>('weekly');
+  const [week, setWeek] = useState(detail?.index ?? 0);
+  const returnPosition = useRef<number>();
+  const onBoard = page === 'weekly';
+  const inSaved = page === 'saved';
+  const [filter, setFilter] = useState(0);
+  const [language, setLanguage] = useState('全部语言');
+  const [order, setOrder] = useState(0);
+  const [query, setQuery] = useState('');
+  const [panel, setPanel] = useState<PanelState>();
+  const [saved, setSaved] = useState<string[]>(() => JSON.parse(localStorage.getItem('weekly.saved') || '[]'));
+  const [dark, setDark] = useState(() => localStorage.getItem('weekly.dark') === 'true');
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(e: KeyboardEvent) {
+      if (!search.current || document.querySelector('dialog[open]') || document.activeElement === search.current) return;
+      if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
+        e.preventDefault();
+        search.current?.focus();
+      }
+    }
+    function onHistory() {
+      const project = currentProject();
+      setPanel(undefined);
+      setDetail(project);
+      requestAnimationFrame(() => window.scrollTo(0, project ? 0 : returnPosition.current ?? 0));
+    }
+    window.addEventListener('popstate', onHistory);
+    window.addEventListener('keydown', focusSearch);
+    return () => {
+      window.removeEventListener('popstate', onHistory);
+      window.removeEventListener('keydown', focusSearch);
+    };
+  }, []);
+
+  function reset() {
+    setFilter(0); setQuery(''); setLanguage('全部语言'); setOrder(0);
+  }
+
+  function openProject(project: Entry) {
+    returnPosition.current = window.scrollY;
+    history.pushState(null, '', '#/project/' + archive[week].date + '/' + project.repo);
+    setPanel(undefined);
+    setDetail({ project, index: week });
+    window.scrollTo(0, 0);
+  }
+
+  function back() {
+    if (returnPosition.current !== undefined) history.back();
+    else navigate('weekly', week);
+  }
+
+  function navigate(target: Page, index = 0) {
+    if (detail) {
+      history.replaceState(null, '', '#');
+      setDetail(undefined);
+    }
+    setPage(target); setWeek(index); reset();
+    window.scrollTo(0, 0);
+  }
+
+  function toggleSaved(repo: string) {
+    const next = saved.includes(repo) ? saved.filter(r => r !== repo) : [repo, ...saved];
+    setSaved(next);
+    localStorage.setItem('weekly.saved', JSON.stringify(next));
+  }
+
+  const data = inSaved ? boards[0].filter(p => saved.includes(p.repo)) : boards[week];
+  const choices = ['全部语言', ...new Set(data.map(p => p.language))];
+  const counts = [data.length, data.filter(p => p.first).length, data.filter(p => p.streak > 1).length];
+  const keyword = query.trim().toLowerCase();
+  const matches = (p: Entry) => [p.repo, p.language, p.description].join(' ').toLowerCase().includes(keyword);
+  const visible = data.filter(p => matches(p) && (language === '全部语言' || p.language === language)
+    && (!filter || (filter === 1 ? p.first : p.streak > 1)));
+  const field = (['rank', 'gain', 'stars', 'forks'] as const)[order];
+  if (order) visible.sort((a,b) => b[field] - a[field]);
+
+  function bookmark(repo: string) {
+    const active = saved.includes(repo);
+    const label = active ? '取消收藏' : '收藏项目';
+    return <button className="icon-button" aria-pressed={active} aria-label={label} title={label}
+      onClick={() => {
+        toggleSaved(repo);
+        if (inSaved && visible.length === 1) setLanguage('全部语言');
+      }}>
+      <Icon name="bookmark" size={20} filled={active}/>
+    </button>;
+  }
+
+  const gap = page === 'missing' || (onBoard && archive[week].status === '漏采');
+  const title = collapsed ? '展开侧栏' : '收起侧栏';
+  return <div className={dark ? 'weekly dark' : 'weekly'}>
+    <header>
+      <div className="header-inner">
+        <button className="brand" onClick={() => navigate('weekly')}><GithubFilled/>GitHub Weekly</button>
+        {detail ? <button className="back" onClick={back}>
+          <Icon name="back"/>{inSaved ? '返回收藏' : '返回榜单'}
+          <span>{weeks[detail.index]}</span>
+        </button> : <>
+          <button className="icon-button" aria-label={title} title={title} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+            <Icon name="sidebar" size={20}/>
+          </button>
+          <div className="search">
+            <Icon name="search"/>
+            <input ref={search} aria-label="搜索项目" placeholder={gap ? '搜索最新周榜...' : '搜索项目...'} value={query}
+              onChange={e => {
+                if (gap) navigate('weekly');
+                setQuery(e.target.value);
+              }} onKeyDown={e => { if (e.key === 'Escape') setQuery(''); }}/>
+            {query ? <button aria-label="清空搜索" onClick={() => setQuery('')}><Icon name="close" size={16}/></button> : <kbd>/</kbd>}
+          </div>
+        </>}
+        <a className="source" href="https://github.com/trending?since=weekly" target="_blank" rel="noreferrer">GitHub Trending <Icon name="link" size={14}/></a>
+        <button className="icon-button" title="切换主题" aria-label="切换主题" onClick={() => {
+          setDark(!dark); localStorage.setItem('weekly.dark', String(!dark));
+        }}><Icon name={dark ? 'sun' : 'moon'} size={20}/></button>
+        <button className="icon-button" aria-label="设置" title="设置"
+          onClick={() => setPanel({ view: 'settings' })}><Icon name="settings" size={20}/></button>
+      </div>
+    </header>
+    {detail && <Detail key={detail.project.repo} project={detail.project} week={detail.index} bookmark={bookmark(detail.project.repo)}/>}
+    <div hidden={!!detail}>
+      <div className="board-layout">
+        {!collapsed && <Sidebar page={page} week={week} navigate={navigate} saved={saved.length}/>}
+        <div className="stage">
+          <section className="hero">
+            <div className="wrap">
+              <h1>{headings[page]}
+                <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+                  <path fill="#ff6b21" d="M10 9h4v7h3v3h7v4h-7v3h-3v7h-4v-7H7v-3H0v-4h7v-3h3Z"/>
+                  <path fill="#ffa44d" d="M26 0h3v5h5v3h-5v5h-3V8h-5V5h5z"/>
+                </svg>
+              </h1>
+              {onBoard ? <div className="date-line">
+                <button title="上一周" aria-label="上一周" disabled={week === weeks.length - 1} onClick={() => navigate('weekly', week + 1)}><Icon name="prev" size={16}/></button>
+                <Selector icon="calendar" label="选择周榜" items={weeks} value={week} onSelect={i => navigate('weekly', i)}/>
+                <button title="下一周" aria-label="下一周" disabled={!week} onClick={() => navigate('weekly', week - 1)}><Icon name="next" size={16}/></button>
+                <span>{archive[week].status === '延迟采集' ? '延迟采集 · 14:32' : '每周一 09:00 更新'}</span>
+              </div> : <p>{inSaved ? '已收藏 ' + saved.length + ' 个项目' : '共 ' + missed.length + ' 周未保存榜单 · 演示记录'}</p>}
+            </div>
+          </section>
+          <main className="wrap">
+            {gap ? <Gaps week={onBoard ? week : undefined} navigate={navigate}/> : <>
+              <div className="toolbar">
+                <div className="filter">
+                  {filters.map((item, i) => <button key={item} aria-pressed={filter === i}
+                    onClick={() => setFilter(i)}>{item}<span>{counts[i]}</span></button>)}
+                </div>
+                <Selector label="编程语言" icon="code" value={Math.max(0, choices.indexOf(language))} items={choices} onSelect={i => setLanguage(choices[i])}/>
+                <Selector label="排序方式" icon="sort" value={order} items={orders} onSelect={setOrder}/>
+              </div>
+              {visible.map(project => {
+                const [owner, name] = project.repo.split('/');
+                const details = () => openProject(project);
+                return <article key={project.repo}>
+                  <div className={'rank' + (project.rank <= 3 ? ' top' : '')}>{String(project.rank).padStart(2, '0')}</div>
+                  <button className="avatar" aria-label={'查看 ' + name} onClick={details}><Logo owner={owner}/></button>
+                  <div className="info">
+                    <div className="repo">
+                      <button onClick={details}>{name}</button>
+                      <span className="owner">{owner}</span>
+                      {project.first ? <small className="new" title="首次上榜">NEW</small> : <small>{project.streak > 1 ? '连续 ' + project.streak + ' 周' : '再次上榜'}</small>}
+                    </div>
+                    <p onClick={details}>{project.description}</p>
+                    <Metrics project={project}/>
+                  </div>
+                  <div className="actions">
+                    {bookmark(project.repo)}
+                    <a className="icon-button" href={'https://github.com/' + project.repo} target="_blank"
+                      rel="noreferrer" aria-label="前往 GitHub" title="前往 GitHub"><Icon name="link" size={19}/></a>
+                    <button className="chat-button" onClick={() => setPanel({ view: 'chat', project })}>
+                      <Icon name="ai" size={17}/>AI 对话
+                    </button>
+                  </div>
+                </article>;
+              })}
+            </>}
+            {!gap && !visible.length &&
+              <div className="empty">
+                {inSaved && !saved.length ? <><p>还没有收藏项目</p><button onClick={() => navigate('weekly')}>浏览每周榜单</button></>
+                  : <><p>没有匹配的项目</p><button onClick={reset}>清除筛选</button></>}
+              </div>}
+            <footer>GitHub Weekly <span>·</span> 演示数据 <span>·</span>
+              <a target="_blank" rel="noreferrer" href="https://github.com/trending?since=weekly">GitHub Trending Weekly <Icon name="link" size={13}/></a>
+            </footer>
+          </main>
+        </div>
+      </div>
+    </div>
+    {panel && <Panel state={panel} close={() => setPanel(undefined)} detail={openProject} bookmark={bookmark}/>}
+  </div>;
+}
