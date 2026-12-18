@@ -1,13 +1,11 @@
 {
-  "name": "github-daily-board",
+  "name": "github-weekly",
   "private": true,
   "scripts": {
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:web\"",
     "dev:web": "npm --prefix apps/web run dev",
-    "dev:server": "npm --prefix apps/server run dev",
-    "db:migrate": "npm --prefix apps/server run db:migrate",
-    "db:seed": "npm --prefix apps/server run db:seed",
-    "setup": "npm install && npm run db:migrate && npm run db:seed"
+    "dev:server": "cd apps/server && uv run uvicorn github_weekly.main:app --host 127.0.0.1 --port 3001 --workers 1",
+    "setup": "npm install && cd apps/server && uv sync"
   },
   "devDependencies": {
     "concurrently": "^9.0.0"
