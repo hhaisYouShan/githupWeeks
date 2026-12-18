@@ -17,10 +17,11 @@ def migrate(connection) -> None:
 
 async def online() -> None:
     """使用正式连接配置执行迁移。"""
-    path = Settings().data_dir / "database" / "github_weekly.sqlite3"
+    path = context.config.attributes.get("database_path") or (Settings().data_dir / "database" / "github_weekly.sqlite3")
     database = Database(path)
     try:
         async with database.engine.begin() as connection:
+            await connection.exec_driver_sql("BEGIN IMMEDIATE")
             await connection.run_sync(migrate)
     finally:
         await database.close()

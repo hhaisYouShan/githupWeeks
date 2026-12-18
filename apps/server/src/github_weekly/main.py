@@ -14,6 +14,7 @@ from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
 from github_weekly.infrastructure.logging.config import configure_logging
+from github_weekly.infrastructure.database.initialize import initialize_database
 from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
 from github_weekly.modules.system.router import router
@@ -34,11 +35,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             configure_logging(config.log_level, root / "logs")
             app.state.secrets = SecretStore(root)
             logger.info("system.started", module="system", message="基础服务启动")
+            app.state.database = None
+            try:
+                if (root / "recovery" / "restore-journal.json").exists():
+                    raise RuntimeError("Restore journal requires recovery")
+                database, epoch, reason = await initialize_database(root / "database" / "github_weekly.sqlite3")
+                app.state.database = database
+                app.state.runtime.data_epoch = epoch
+                if reason:
+                    app.state.runtime.enter_maintenance(reason)
+            except Exception as exc:
+                app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
+                logger.error("database.startup_failed", module="system", message="数据库启动检查失败", error_type=type(exc).__name__)
             yield
         finally:
             app.state.runtime.ready = False
             logger.info("system.stopped", module="system", message="基础服务停止")
-            lock.close()
+            try:
+                if getattr(app.state, "database", None) is not None:
+                    await app.state.database.close()
+            finally:
+                lock.close()
 
     app = FastAPI(title="GitHub Weekly", version="0.1.0", lifespan=lifespan)
     app.state.runtime = Runtime()
