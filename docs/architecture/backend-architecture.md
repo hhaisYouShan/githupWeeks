@@ -1,7 +1,7 @@
 # GitHub Weekly 后端总体架构 V1.1
 
 - 日期：2026-12-18
-- 状态：总体架构与技术栈已确认；详细设计、POC、实现待完成。
+- 状态：总体架构与技术栈已确认；详细设计与正式实现持续推进，取消独立 POC。
 - 产品基线：[PRD](../product/PRD-V1.md)、[页面需求](../product/page-requirements.md)、[追踪矩阵](../product/requirements-traceability.md)、[Demo 清单](../design/demo-checklist.md)。
 - 全新周榜项目，不兼容旧日榜代码、接口、数据库及历史数据。本文不改变产品规则或原开发任务编号。
 
@@ -37,7 +37,7 @@ flowchart TD
 | 接口 | OpenAPI + 自动生成 TypeScript API Client |
 | 部署 | 本地单进程、单 Uvicorn Worker、单数据库 |
 
-DeepSeek 兼容客户端仅调用 DeepSeek，不接入 OpenAI 模型服务。Ollama 独立适配。PRD 现有 OpenAI Compatible 通用服务配置能力仍为产品基线；其与仅指定两种服务的范围差异须由产品确认，不在本文擅自删除需求。具体依赖版本待 POC 锁定。SSE 实现库、结构化日志库及密钥存储机制在详细设计确定。
+DeepSeek 兼容客户端仅调用 DeepSeek，不接入 OpenAI 模型服务。Ollama 独立适配。PRD 现有 OpenAI Compatible 通用服务配置能力仍为产品基线；其与仅指定两种服务的范围差异须由产品确认，不在本文擅自删除需求。具体依赖版本在正式工程安装及测试时锁定。SSE 实现库、结构化日志库及密钥存储机制在详细设计确定。
 
 ## 3. 模块边界
 
@@ -144,7 +144,7 @@ scripts/
 |---|---|---|
 | BA-01 | 总体架构 | CONFIRMED |
 | BA-02 | 技术栈 | CONFIRMED |
-| BA-03 | 核心 POC：真实采集、SQLite 事务与任务恢复、DeepSeek/Ollama、SSE | PENDING |
+| BA-03 | 独立 POC（验证并入正式模块开发） | CANCELLED |
 | BA-04 | ER 图及 Schema | DESIGNED（逻辑设计已确认，物理验证待执行） |
 | BA-05 | 迁移与事务 | DESIGNED（策略已设计，迁移实现及测试待执行） |
 | BA-06 | 采集详细设计 | PENDING |
@@ -166,4 +166,4 @@ BA 编号仅为架构工作跟踪，不替换现有开发任务编号。正式�
 
 ## 12. 数据库详细设计
 
-已确认七个数据域、23张业务表，详见 [数据库详细设计 V1.0](database-design.md)。逻辑字段、约束、索引、事务、迁移与恢复策略以该文档为准。BA-03 POC、实际 ORM、迁移及运行验收尚未完成。
+已确认七个数据域、23张业务表，详见 [数据库详细设计 V1.0](database-design.md)。逻辑字段、约束、索引、事务、迁移与恢复策略以该文档为准。独立 POC 已取消；实际 ORM、迁移及运行验收尚未完成。
