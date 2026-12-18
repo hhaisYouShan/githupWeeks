@@ -85,11 +85,16 @@ AI Introduction / AI Chat → Application Service（Prompt、Context、Session�
 
 模型版本可配置，不写死；适配器统一调用、流式事件、连接测试及异常转换，保留能力差异。完整会话本地保存，发送上下文按预算裁剪；刷新或 SSE 断开不等于取消任务，进程退出按 PRD 标记中断；重新生成失败保留旧回答。密钥不返回前端、不写日志及备份。云端发送资料范围与本地模型差异按产品规则处理。
 
-## 7. 工程布局（建议，实施时对齐现有前端）
+## 7. 工程布局（工程治理基线）
 
 ```text
+Makefile
+.nvmrc
 apps/
   web/
+    package.json
+    package-lock.json
+    src/services/generated/  # 按需生成 OpenAPI、TS 类型及客户端
   server/
     pyproject.toml
     uv.lock
@@ -116,12 +121,10 @@ apps/
       unit/
       integration/
       fixtures/
-packages/contracts/   # OpenAPI 生成的 TS 类型与客户端
 docs/architecture/
-scripts/
 ```
 
-前端 pnpm、后端 uv；运行时数据、备份、日志、密钥存放独立应用数据目录，不纳入 Git。OpenAPI 为 REST 契约来源，SSE 事件另定义并验证。
+根目录 Makefile 统一编排；前端 Node.js 22 LTS + npm（独立 package-lock.json），后端 Python 3.13 + uv（独立 uv.lock），不使用根目录 npm workspace。运行时数据、备份、日志、密钥存放独立应用数据目录，不纳入 Git。OpenAPI 为 REST 契约来源，SSE 事件另定义并验证。客户端按需生成至 apps/web/src/services/generated，产物不提交，生成脚本及适配器模板提交。详见 [工程治理记录](project-structure-governance.md)。
 
 ## 8. 安全、恢复与技术边界
 
