@@ -159,3 +159,7 @@ scripts/
 | BA-15 | 综合评审与冻结 | PENDING |
 
 BA 编号仅为架构工作跟踪，不替换现有开发任务编号。正式开发遵循 PRD 阶段门禁；本文不代表 Demo 验收、POC 或后端实现已完成。
+
+## 11. 后端工程与代码规范
+
+开发及验收必须遵循 [后端工程与代码规范 V1.0](../standards/backend-coding-standard.md)（STD-01～STD-14）。日志与中文注释为重点强制要求；统一采用 structlog 结构化日志及 Google Style Docstring。不纳入 Git 提交规范。
