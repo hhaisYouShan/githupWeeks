@@ -1,21 +1,45 @@
-"""统一错误响应；未实现接口明确返回 501。"""
+"""统一错误响应，不泄露请求内容、密钥或内部异常。"""
+from uuid import UUID
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+from pydantic import JsonValue
 
 from .schemas import ErrorDetail, ErrorResponse
 
 
-class NotImplementedAPI(Exception):
-    """契约已发布，业务尚未接入。"""
+class APIError(Exception):
+    def __init__(self, status: int, code: str, message: str) -> None:
+        self.status = status
+        self.code = code
+        self.message = message
 
 
-async def not_implemented_handler(request: Request, exc: NotImplementedAPI) -> JSONResponse:
-    return JSONResponse(status_code=501, content=ErrorResponse(error=ErrorDetail(code="NOT_IMPLEMENTED", message="接口契约已定义，业务尚未实现")).model_dump(mode="json"))
+class NotImplementedAPI(APIError):
+    def __init__(self) -> None:
+        super().__init__(501, "NOT_IMPLEMENTED", "接口契约已定义，业务尚未实现")
+
+
+def error_response(request: Request, status: int, code: str, message: str,
+                   details: dict[str, JsonValue] | None = None) -> JSONResponse:
+    epoch: UUID | None = request.app.state.runtime.data_epoch
+    body = ErrorResponse(error=ErrorDetail(code=code, message=message, details=details or {}), data_epoch=epoch)
+    return JSONResponse(status_code=status, content=body.model_dump(mode="json"))
+
+
+async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
+    return error_response(request, exc.status, exc.code, exc.message)
 
 
 async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    # 不返回原始输入，防止密钥通过校验错误泄露。
-    fields = [{"location": [str(x) for x in e["loc"]], "type": e["type"]} for e in exc.errors()]
-    return JSONResponse(status_code=422, content={"error": {"code": "VALIDATION_ERROR", "message": "请求参数无效", "details": {"fields": fields}}, "data_epoch": None})
+    fields: list[JsonValue] = [{"location": [str(x) for x in e["loc"]], "type": e["type"]} for e in exc.errors()]
+    return error_response(request, 422, "VALIDATION_ERROR", "请求参数无效", {"fields": fields})
+
+
+async def http_error_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    response = error_response(request, exc.status_code, "HTTP_ERROR", "HTTP 请求失败")
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response

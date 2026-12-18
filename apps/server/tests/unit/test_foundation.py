@@ -1,0 +1,43 @@
+"""基础设施测试，不依赖外部模型或 GitHub。"""
+from pathlib import Path
+from datetime import UTC, datetime, date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from github_weekly.bootstrap.config import Settings
+from github_weekly.infrastructure.security.instance import InstanceLock
+from github_weekly.main import create_app
+from github_weekly.shared.time import week_start
+
+
+def test_lifespan_and_maintenance(tmp_path: Path) -> None:
+    app = create_app(Settings(data_dir=tmp_path))
+    with TestClient(app, base_url="http://localhost") as client:
+        assert (tmp_path / "runtime" / "instance.lock").exists()
+        response = client.get("/api/v1/system/status")
+        assert response.status_code == 200
+        assert response.json()["data"]["ready"] is False
+        assert response.headers["X-Request-ID"]
+        app.state.runtime.enter_maintenance("test")
+        assert client.get("/api/v1/weekly").status_code == 503
+        assert client.get("/api/v1/system/status").json()["data"]["maintenance_mode"]
+        app.state.runtime.leave_maintenance()
+        assert client.get("/api/v1/weekly").status_code == 501
+
+
+def test_instance_lock(tmp_path: Path) -> None:
+    first = InstanceLock(tmp_path / "instance.lock")
+    second = InstanceLock(tmp_path / "instance.lock")
+    first.acquire()
+    try:
+        with pytest.raises(OSError):
+            second.acquire()
+    finally:
+        first.close()
+    second.acquire()
+    second.close()
+
+
+def test_week_boundary() -> None:
+    assert week_start(datetime(2026, 12, 20, 16, tzinfo=UTC)) == date(2026, 12, 21)
