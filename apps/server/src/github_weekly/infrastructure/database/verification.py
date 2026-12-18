@@ -1,10 +1,11 @@
 """数据库版本及完整性检查。"""
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
+from .models import Base
 
 from .connection import Database
 
-SCHEMA_REVISION = "0001_weekly"
+SCHEMA_REVISION = "0002_effective_items"
 
 
 async def verify_database(database: Database) -> None:
@@ -17,3 +18,19 @@ async def verify_database(database: Database) -> None:
             raise RuntimeError("Database integrity check failed")
         if (await connection.execute(text("PRAGMA foreign_key_check"))).first() is not None:
             raise RuntimeError("Database foreign key check failed")
+        def check_schema(sync_connection) -> None:
+            inspector = inspect(sync_connection)
+            if set(inspector.get_table_names()) != set(Base.metadata.tables) | {"alembic_version"}:
+                raise RuntimeError("Unexpected database tables")
+            for name, table in Base.metadata.tables.items():
+                if {c["name"] for c in inspector.get_columns(name)} != set(table.columns.keys()):
+                    raise RuntimeError("Unexpected database columns")
+            if "effective_snapshot_items" not in inspector.get_view_names():
+                raise RuntimeError("Missing effective identity view")
+        await connection.run_sync(check_schema)
+        if (await connection.execute(text("""
+            SELECT 1 FROM repository_redirects r
+            JOIN repository_redirects next ON next.source_repository_id=r.target_repository_id
+            LIMIT 1
+        """))).first() is not None:
+            raise RuntimeError("Non-flattened repository redirects")
