@@ -1,6 +1,7 @@
 """DEC-14/32/74/75 北京时间边界、终态与重试预算。"""
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -10,10 +11,15 @@ from github_weekly.modules.scheduler.policy import (
 
 
 def test_iso_year_and_deadline() -> None:
-    """北京时间跨年周、周五最后一毫秒和周六零点。"""
+    """北京时间跨年周、临时验收周六最后一毫秒和周日零点。"""
     day = date(2025, 12, 29)
     start = scheduled_at(day)
     period = new_period(day, start)
+    zone = ZoneInfo("Asia/Shanghai")
+    saturday = int(datetime(2026, 1, 3, 0, tzinfo=zone).timestamp() * 1000)
+    sunday = int(datetime(2026, 1, 4, 0, tzinfo=zone).timestamp() * 1000)
+    assert period.deadline_at == sunday
+    assert in_window(period, saturday)
     assert period.period_key == "2026-W01"
     assert monday_of(start) == day
     assert not in_window(period, start - 1)
