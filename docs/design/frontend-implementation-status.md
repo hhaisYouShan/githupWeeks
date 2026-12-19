@@ -27,3 +27,11 @@ UI 分支包含关系此前已核对通过；视觉回归仍待执行。
 - FE-DEV-05：TODO。现有 periods/missed Service 保留，页面绑定待完成。
 
 本轮未修改 UI，所有运行测试 NOT_RUN。下一步完成数据代次保护、类型迁移和页面真实接口绑定。
+
+## 正式应用入口整合
+
+- b9f553a451554edb23f62fb0edb9e319357340de：RepositoryList 复用 Demo 榜单布局、真实筛选排序统计、周期切换、搜索收藏接口。
+- 3b6f63cefa9a9da20eb628064308f24fbc0b186c：App 恢复 Demo 全局导航、搜索、主题、侧栏，接入系统状态轮询和维护门禁、代次变化查询重置。
+- 60db6b2034064bd8dcc1a6f0e3902554bf50afc9：main.tsx 改为正式 App，配置 Router 和 QueryClientProvider；WeeklyDemo 保留为设计参考。
+
+FE-DEV-02～05 仍 IN_PROGRESS：尚需生成类型迁移、竞态验证、手动采集、归档分组和其他页面视觉整合。维护模式当前采用主内容区整体门禁，恢复操作例外待完善。所有运行测试 NOT_RUN，未确认视觉一致性。未合并 master。
