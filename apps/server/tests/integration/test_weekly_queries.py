@@ -283,3 +283,74 @@ async def test_collection_transaction_rollback(tmp_path: Path) -> None:
             assert await queue.claim(session, now) is not None
     finally:
         await db.close()
+
+
+async def test_collection_snapshot_atomicity(tmp_path: Path) -> None:
+    """故障注入验证快照事务回滚，原始响应独立保留；样本不是实网验收。"""
+    from hashlib import sha256
+
+    from github_weekly.infrastructure.database.models import (
+        CollectionPeriods, CollectionRawData, TaskAttempts, Tasks, WeeklySnapshots,
+    )
+    from github_weekly.infrastructure.github.trending import TrendingResponse
+    from github_weekly.modules.collection.parser import ParsedTrending, TrendingItem
+    from github_weekly.modules.collection.service import ValidatedCollection, archive_response
+    from github_weekly.modules.scheduler import periods, policy
+    from github_weekly.modules.snapshot import commit_collection
+    from github_weekly.modules.task import queue
+
+    start = scheduled_at(FIRST)
+    db, _, _ = await initialize_database(
+        tmp_path / "database" / "github_weekly.sqlite3", clock=lambda: start
+    )
+    now = scheduled_at(FIRST + WEEK)
+    try:
+        async with db.transaction(immediate=True) as session:
+            assert await periods.schedule(session, now, "scheduled") is not None
+            claimed = await queue.claim(session, now)
+            assert claimed is not None
+        body = b"transaction fixture"
+        response = TrendingResponse(
+            body=body, fetched_at=now, content_type="text/html",
+            content_hash=sha256(body).hexdigest(), status=200,
+        )
+        item = TrendingItem(
+            rank=1, full_name="example/project", url="https://github.com/example/project",
+            description=None, language=None, stars_total=10, forks_total=1, stars_period=2,
+        )
+        result = ValidatedCollection(
+            response=response, parsed=ParsedTrending(raw_count=1, parsed_count=1, items=(item,))
+        )
+        raw_id = await archive_response(db, claimed.attempt_id, response)
+        with pytest.raises(RuntimeError, match="rollback probe"):
+            async with db.transaction(immediate=True) as session:
+                assert await commit_collection(session, claimed, result, raw_id, now + 1)
+                raise RuntimeError("rollback probe")
+        async with db.transaction(immediate=True) as session:
+            task = await session.get(Tasks, claimed.task_id)
+            attempt = await session.get(TaskAttempts, claimed.attempt_id)
+            period = await session.get(CollectionPeriods, claimed.period_id)
+            assert task is not None and task.status == "running"
+            assert attempt is not None and attempt.status == "running"
+            assert attempt.committed_at is None
+            assert period is not None and period.status == "pending"
+            assert await session.get(CollectionRawData, raw_id) is not None
+            assert (await session.execute(text("SELECT COUNT(*) FROM weekly_snapshots"))).scalar_one() == 0
+            assert (await session.execute(text("SELECT COUNT(*) FROM weekly_snapshot_items"))).scalar_one() == 0
+            assert (await session.execute(text("SELECT COUNT(*) FROM tasks"))).scalar_one() == 1
+            assert await commit_collection(session, claimed, result, raw_id, now + 2)
+        async with db.transaction() as session:
+            task = await session.get(Tasks, claimed.task_id)
+            period = await policy.current(session, now)
+            attempt = await session.get(TaskAttempts, claimed.attempt_id)
+            assert task is not None and task.status == "succeeded"
+            assert period is not None and period.status == "success_normal"
+            assert attempt is not None and attempt.status == "succeeded"
+            assert attempt.committed_at == now + 2
+            snapshot = (await session.scalars(
+                select(WeeklySnapshots)
+            )).one()
+            assert snapshot.raw_data_id == raw_id
+            assert snapshot.task_id == claimed.task_id
+    finally:
+        await db.close()
