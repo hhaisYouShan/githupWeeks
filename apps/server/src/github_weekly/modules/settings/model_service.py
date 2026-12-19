@@ -1,6 +1,8 @@
 """Model read operations and non-persistent connection tests."""
 import asyncio
 import json
+import math
+import structlog
 from time import monotonic, time
 from uuid import UUID, uuid4
 
@@ -15,6 +17,9 @@ from github_weekly.infrastructure.database.models import (
 )
 from github_weekly.infrastructure.security.secrets import SecretStore
 from .providers import ProviderConfig, ProviderError, create_provider
+
+
+logger = structlog.get_logger(__name__)
 
 
 class ModelService:
@@ -84,6 +89,7 @@ class ModelService:
 
     async def test_model(self, body: ModelTest) -> ConnectionResult:
         draft = body.draft
+        self._validate_draft(draft)
         if draft.base_url.username or draft.base_url.password or draft.base_url.query or draft.base_url.fragment:
             raise APIError(422, "VALIDATION_ERROR", "模型地址不得包含凭证、查询参数或片段")
         key = None
@@ -104,6 +110,8 @@ class ModelService:
             provider = create_provider(ProviderConfig(
                 provider=draft.provider, base_url=str(draft.base_url),
                 model_name=draft.model_name, api_key=key,
+                timeout=float(str(draft.parameters.get('timeout', 30))),
+                parameters={k: v for k, v in draft.parameters.items() if isinstance(v, (int, float)) and not isinstance(v, bool)},
             ))
             await provider.test_connection()
         except ProviderError as exc:
@@ -124,6 +132,23 @@ class ModelService:
         # Parameters are persisted, so only explicitly supported non-secret keys are accepted.
         if any(key not in {"temperature", "top_p", "max_tokens", "num_ctx", "num_predict", "timeout"} for key in draft.parameters):
             raise APIError(422, "VALIDATION_ERROR", "存在不支持的模型参数")
+        for key, value in draft.parameters.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise APIError(422, "VALIDATION_ERROR", "模型参数必须是有限数值")
+            if key == "temperature" and not 0 <= value <= 2:
+                raise APIError(422, "VALIDATION_ERROR", "temperature 超出范围")
+            if key == "top_p" and not 0 < value <= 1:
+                raise APIError(422, "VALIDATION_ERROR", "top_p 超出范围")
+            if key == "timeout" and not 0 < value <= 600:
+                raise APIError(422, "VALIDATION_ERROR", "timeout 超出范围")
+            if key in {"max_tokens", "num_ctx", "num_predict"} and (not isinstance(value, int) or value <= 0):
+                raise APIError(422, "VALIDATION_ERROR", "Token 参数必须是正整数")
+
+    async def _cleanup_key(self, reference: UUID) -> None:
+        try:
+            await self._write_key(reference, None)
+        except APIError:
+            logger.warning("ai.credential_cleanup_failed", reference=str(reference))
 
     async def _write_key(self, reference: UUID, value: str | None) -> None:
         try:
@@ -193,7 +218,7 @@ class ModelService:
             return result
         except BaseException:
             if reference:
-                await self._write_key(reference, None)
+                await self._cleanup_key(reference)
             raise
 
     async def update_model(self, model_id: UUID, body: ModelUpdate) -> ModelConfig:
@@ -233,10 +258,10 @@ class ModelService:
                 result = await self._view(session, row)
         except BaseException:
             if new_ref:
-                await self._write_key(new_ref, None)
+                await self._cleanup_key(new_ref)
             raise
         if old_ref:
-            await self._write_key(UUID(old_ref), None)
+            await self._cleanup_key(UUID(old_ref))
         return result
 
     async def delete_model(self, model_id: UUID, body: ModelDelete) -> Deleted:
@@ -263,5 +288,5 @@ class ModelService:
             reference = row.secret_ref
             await session.delete(row)
         if reference:
-            await self._write_key(UUID(reference), None)
+            await self._cleanup_key(UUID(reference))
         return Deleted(id=model_id, deleted=True)
