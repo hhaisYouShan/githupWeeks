@@ -31,8 +31,6 @@ logger = structlog.get_logger(__name__)
 async def collection_loop(app: FastAPI, database: Database) -> None:
     """启动恢复后持续领取任务，正常计划与唤醒补偿分别处理。"""
     previous = app.state.clock()
-    async with database.transaction(immediate=True) as session:
-        await periods.schedule(session, previous, "startup")
     while True:
         now = app.state.clock()
         scheduled = policy.scheduled_at(policy.monday_of(now))
@@ -43,11 +41,19 @@ async def collection_loop(app: FastAPI, database: Database) -> None:
             trigger = "scheduled"
         previous = now
         if app.state.runtime.ready:
-            async with database.transaction(immediate=True) as session:
-                await periods.schedule(session, now, trigger)
-                claim = await queue.claim(session, now)
-            if claim:
-                await execute_collection(database, claim)
+            try:
+                async with database.transaction(immediate=True) as session:
+                    await periods.schedule(session, now, trigger)
+                    claim = await queue.claim(session, now)
+                if claim:
+                    await execute_collection(database, claim)
+                    previous = app.state.clock()
+            except Exception as exc:
+                app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
+                logger.error("collection.loop_failed", module="collection",
+                             message="调度异常，暂停采集以保护持久化状态",
+                             error_type=type(exc).__name__)
+                return
         await asyncio.sleep(0.5)
 
 
@@ -78,8 +84,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
                 logger.error("database.startup_failed", module="system", message="数据库启动检查失败", error_type=type(exc).__name__)
             if app.state.database is not None and not app.state.runtime.maintenance_reason:
-                app.state.runtime.ready = True
-                worker = asyncio.create_task(collection_loop(app, app.state.database))
+                try:
+                    async with app.state.database.transaction(immediate=True) as session:
+                        await periods.schedule(session, app.state.clock(), "startup")
+                except Exception as exc:
+                    app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
+                    logger.error("collection.recovery_failed", module="collection",
+                                 message="采集启动恢复失败", error_type=type(exc).__name__)
+                else:
+                    app.state.runtime.ready = True
+                    worker = asyncio.create_task(collection_loop(app, app.state.database))
             yield
         finally:
             app.state.runtime.ready = False
