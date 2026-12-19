@@ -128,3 +128,11 @@ BE-01：官方周榜 HTTP 获取、HTML 解析、DEC-35 数量校验及首排名
 - 实际环境检查：Python 3.13.5、uv 可用；git ls-remote 访问 GitHub 失败（Could not resolve host: github.com），未能取得本地完整项目。
 - 语法、导入、应用启动、事务、取消、重试、重启、跨周、真实采集与 API 查询均未执行；真实采集不得以模拟数据替代。
 - 第一批仍 IN_PROGRESS，未达到提交总控验收门禁，不合并 master。遵循最新指令，必要验证通过后先交 PROJECT-CTRL 审核，再安排合并。
+
+### 第一轮本地自动化测试反馈与修复（2026-12-19）
+
+- 用户本地报告：45 个测试，43 PASS、2 FAIL、11 warnings。失败为 test_placeholder_is_not_success 与 test_lifespan_and_maintenance；非阻塞弃用警告延期。
+- 3645996a：真实周榜及两个归档接口统一检查数据库和 ready，未启动或未就绪返回 503 MAINTENANCE，避免未执行 lifespan 时访问不存在的 database 属性产生 500。
+- 1a1fda0b：保留真实未实现搜索接口 501/NOT_IMPLEMENTED 断言；新增未就绪三个查询接口 503 及真实初始化空库周榜 200、首周期、空快照、空条目及零计数断言。
+- 27875625：正常启动 ready=true，进入维护 ready=false，单纯清除维护标志不恢复 ready，退出应用 ready=false；新增数据库初始化异常时系统状态可读、维护原因、无数据代次及业务 503 测试。
+- 未删除、跳过或放宽原有测试；新增三个测试。未修改业务启动成功条件或 API 契约。修复后尚未执行测试，由用户本地 make test-server 复验；第一批仍 IN_PROGRESS，暂不合并 master。
