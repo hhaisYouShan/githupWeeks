@@ -1,4 +1,5 @@
 """FastAPI 组合入口，基础服务与业务就绪状态分离。"""
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -8,19 +9,60 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from github_weekly.api.errors import APIError, api_error_handler, http_error_handler, validation_handler
+from github_weekly.api.errors import (
+    APIError,
+    api_error_handler,
+    http_error_handler,
+    validation_handler,
+)
 from github_weekly.api.middleware import RequestMiddleware
 from github_weekly.api.openapi import install_openapi
 from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
-from github_weekly.infrastructure.logging.config import configure_logging
+from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.initialize import initialize_database
+from github_weekly.infrastructure.logging.config import configure_logging
 from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
+from github_weekly.modules.scheduler import periods, policy
 from github_weekly.modules.system.router import router
+from github_weekly.modules.task import execute_collection, queue
+from github_weekly.shared.time import utc_ms
 
 logger = structlog.get_logger(__name__)
+
+
+async def collection_loop(app: FastAPI, database: Database) -> None:
+    """启动恢复后持续领取任务，正常计划与唤醒补偿分别处理。"""
+    previous = app.state.clock()
+    while True:
+        now = app.state.clock()
+        scheduled = policy.scheduled_at(policy.monday_of(now))
+        trigger: periods.Trigger = "poll"
+        if now - previous > 5000:
+            trigger = "wakeup"
+        elif previous < scheduled <= now:
+            trigger = "scheduled"
+        previous = now
+        if app.state.runtime.ready:
+            try:
+                async with database.transaction(immediate=True) as session:
+                    await periods.schedule(session, now, trigger)
+                    claim = await queue.claim(session, now)
+                if claim:
+                    await execute_collection(database, claim)
+                    previous = app.state.clock()
+            except Exception as exc:
+                app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
+                logger.error(
+                    "collection.loop_failed",
+                    module="collection",
+                    message="调度异常，暂停采集以保护持久化状态",
+                    error_type=type(exc).__name__,
+                )
+                return
+        await asyncio.sleep(0.5)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -32,6 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         prepare_directories(root)
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
+        worker: asyncio.Task[None] | None = None
+        database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
             app.state.secrets = SecretStore(root)
@@ -40,26 +84,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 if (root / "recovery" / "restore-journal.json").exists():
                     raise RuntimeError("Restore journal requires recovery")
-                database, epoch, reason = await initialize_database(root / "database" / "github_weekly.sqlite3")
+                database, epoch, reason = await initialize_database(
+                    root / "database" / "github_weekly.sqlite3"
+                )
                 app.state.database = database
                 app.state.runtime.data_epoch = epoch
                 if reason:
                     app.state.runtime.enter_maintenance(reason)
             except Exception as exc:
                 app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
-                logger.error("database.startup_failed", module="system", message="数据库启动检查失败", error_type=type(exc).__name__)
+                logger.error(
+                    "database.startup_failed",
+                    module="system",
+                    message="数据库启动检查失败",
+                    error_type=type(exc).__name__,
+                )
+            if database is not None and not app.state.runtime.maintenance_reason:
+                try:
+                    async with database.transaction(immediate=True) as session:
+                        await periods.schedule(session, app.state.clock(), "startup")
+                except Exception as exc:
+                    app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
+                    logger.error(
+                        "collection.recovery_failed",
+                        module="collection",
+                        message="采集启动恢复失败",
+                        error_type=type(exc).__name__,
+                    )
+                else:
+                    app.state.runtime.ready = True
+                    worker = asyncio.create_task(collection_loop(app, database))
             yield
         finally:
             app.state.runtime.ready = False
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
             logger.info("system.stopped", module="system", message="基础服务停止")
             try:
-                if getattr(app.state, "database", None) is not None:
-                    await app.state.database.close()
+                if database is not None:
+                    await database.close()
+                app.state.database = None
             finally:
                 lock.close()
 
     app = FastAPI(title="GitHub Weekly", version="0.1.0", lifespan=lifespan)
     app.state.runtime = Runtime()
+    app.state.clock = utc_ms
     app.add_middleware(RequestMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     app.include_router(router)
