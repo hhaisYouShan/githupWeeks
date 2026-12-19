@@ -35,3 +35,7 @@ PROJECT-CTRL 已确认凭证职责边界，无需等待 BE-SYSTEM。新增 modul
 ## 模型查询及草稿测试增量
 
 新增 model_service.py（d7f0f223de267e22d3b87f1991312e0a108c8d33），复用 AiModelConfigs、AppSettings、Database、SecretStore；模型列表、详情、选择查询及草稿连接测试接入 settings.py（21f9a8044ec0b3827b1a6900807f9aa52ae8f6b9）。凭证固定掩码，草稿 keep 不允许跨服务地址复用旧凭证。未修改 Schema。待完成新增、更新、删除、默认选择写入、Keyring 补偿及测试；在途介绍任务关联和 selection revision 规则待核查。数据库未就绪路由保护及 URL 校验需复核。Pytest/Pyright/真实连接均未执行，用户本地验收。不合并 master。
+
+## 模型写入及测试增量
+
+cb639a12812a451df71ef987f2f12ff373f87c7e 实现新增、修改、删除、选择写入，使用 BEGIN IMMEDIATE、revision、在途保护、Keyring 新引用及回滚清理；b688f965c8c85ec829787c31a110e8f273645a28 接入四个写 API；e3a9854da0180f9368db5a6d5ea2c67bac17bc17 新增 Provider HTTP mock 测试。八个模型接口已有代码，未验收。未修改 Schema。遗留：旧凭证提交后清理失败可能导致已提交操作返回失败及孤立凭证，取消/崩溃补偿待完善；参数白名单及值类型、默认模型空值规则、禁用边界、SDK 选型需核对冻结设计；CRUD、revision、凭证失败及并发集成测试待补充。Pytest/Pyright 未运行，真实连接未验证。用户本地验收。暂不合并 master，不进入第二批。
