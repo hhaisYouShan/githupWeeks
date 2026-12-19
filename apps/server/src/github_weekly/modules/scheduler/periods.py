@@ -93,7 +93,7 @@ async def schedule(session: AsyncSession, now: int, trigger: Trigger) -> Tasks |
         Tasks.started_at.is_not(None)
     ).order_by(Tasks.started_at.desc(), Tasks.id).limit(1))
     due = max(now, period.next_retry_at or 0, await policy.rate_limit(session))
-    if previous and previous.status == "failed":
+    if previous and previous.status == "failed" and previous.trigger_type != "manual":
         # 没有排入重试队列通常意味着计划时间已经越过截止；重启也不能绕过。
         due = max(due, previous.finished_at + policy.RETRY_MINUTES[period.retry_used] * 60_000
                   if previous.finished_at is not None else now)
