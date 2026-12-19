@@ -25,10 +25,10 @@ NOW = scheduled_at(CURRENT)
 
 @pytest.fixture
 async def api(tmp_path: Path) -> AsyncIterator[tuple[Database, AsyncClient]]:
-    """按周六首次启用初始化豁免周期，控制本次查询时钟为六周后的周一。"""
+    """按周日首次启用初始化豁免周期，控制本次查询时钟为六周后的周一。"""
     db, epoch, _ = await initialize_database(
         tmp_path / "database" / "github_weekly.sqlite3",
-        clock=lambda: scheduled_at(FIRST) + 5 * 86_400_000,
+        clock=lambda: scheduled_at(FIRST) + 6 * 86_400_000,
     )
     try:
         app = create_app(Settings(data_dir=tmp_path))
