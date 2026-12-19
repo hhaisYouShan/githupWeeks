@@ -136,3 +136,12 @@ BE-01：官方周榜 HTTP 获取、HTML 解析、DEC-35 数量校验及首排名
 - 1a1fda0b：保留真实未实现搜索接口 501/NOT_IMPLEMENTED 断言；新增未就绪三个查询接口 503 及真实初始化空库周榜 200、首周期、空快照、空条目及零计数断言。
 - 27875625：正常启动 ready=true，进入维护 ready=false，单纯清除维护标志不恢复 ready，退出应用 ready=false；新增数据库初始化异常时系统状态可读、维护原因、无数据代次及业务 503 测试。
 - 未删除、跳过或放宽原有测试；新增三个测试。未修改业务启动成功条件或 API 契约。修复后尚未执行测试，由用户本地 make test-server 复验；第一批仍 IN_PROGRESS，暂不合并 master。
+
+### 第一轮代码质量反馈修复（2026-12-19）
+
+- 用户本地报告：依赖安装成功，pytest 43 PASS/2 FAIL（45），Ruff Format 41 文件待格式化，Pyright 6 errors/0 warnings。前两项测试失败已在 00b6c250 及其前序提交修复，保留原测试并新增三个用例。
+- f49655df：手动采集 API 将持久化字符串 ID 转为 UUID，对六种 TaskStatus 逐一匹配并拒绝非法状态；补充数据库非空门禁。
+- 816ac88c：lifespan 使用显式 Database | None 局部变量并在非空分支恢复、启动及关闭；关闭后清除 app.state.database。
+- 46cc86ad：三个 HTTP 异常处理器接受 Exception 并以 isinstance 收窄，不匹配时重新抛出；不使用 Any、ignore 或关闭检查。
+- 9f69bf24、c1d6b817、06110b1c：对本轮三个生产文件进行人工导入顺序、长行及布局整理。历史基础设施文档已记录 Ruff/Pyright 遗留问题，但缺少本地逐条 Ruff 输出及基线对照，不能准确划分全部 41 文件；未执行 Ruff，不宣称格式化或 lint 全部通过。
+- 本轮容器 git ls-remote 仍报 DNS 解析失败，ruff 不在 PATH。pytest、Pyright、Ruff 均待用户本地复验；不合并 master，不开始第二批，不处理非阻塞弃用警告。
