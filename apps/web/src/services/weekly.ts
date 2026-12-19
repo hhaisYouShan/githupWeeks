@@ -1,7 +1,14 @@
 import {request} from './http';
 import type {Weekly,Archive,Page,SearchItem,Repository,FavoriteState,Detail,History,Readme} from './contracts';
+
+export interface WeeklyFilters {
+ appearance?: 'all' | 'first' | 'continuous' | 'again';
+ language?: string;
+ sort?: 'rank' | 'stars_period' | 'stars_total' | 'forks_total';
+}
+
 export const weeklyService={
- weekly:(date?:string,signal?:AbortSignal)=>request<Weekly>('/weekly',{query:{period_date:date},signal}),
+ weekly:(date?:string,signal?:AbortSignal,filters:WeeklyFilters={})=>request<Weekly>('/weekly',{query:{period_date:date,...filters},signal}),
  periods:(signal?:AbortSignal)=>request<Archive>('/periods',{signal}),
  missed:(signal?:AbortSignal)=>request<Archive>('/periods/missed',{signal}),
  search:(q:string,page:number,signal?:AbortSignal)=>request<Page<SearchItem>>('/search',{query:{q,page},signal}),
