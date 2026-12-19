@@ -66,3 +66,36 @@ BE-01：官方周榜 HTTP 获取、HTML 解析、DEC-35 数量校验及首排名
 每次计划、任务新增/取消、优先级、技术方案或延期变更，记录编号、日期、原内容、新内容、原因、影响及处理计划。先记录计划再实施，完成后记录实际模块、测试 PASS/FAIL/SKIP/未执行、遗留问题及提交引用；代码和对应进度文档同批提交，遵循现有每批合并 master 规则，合并后记录来源、目标及结果。提交引用可在后续记录补充，不要求提交包含自身 SHA。未经验证不得标记验收通过。不得擅自修改已确认 PRD、架构及 API 契约。
 
 本次仅记录计划与管理规则，未修改业务代码，未执行测试，未执行分支合并。
+
+
+## BE-CORE 任务清单补齐（2026-12-19）
+
+基线：master 47e2b5cc；通过 PR #10 同步至 feat/weekly-backend，合并提交 a225305ba11890424b5c420602f3f86e8418bc0f。保留原有代码。依据 PRD F01～F10、页面需求、追踪矩阵、数据库设计、API 契约及已有模块。BE-01～04 沿用已明确名称；仓库现有进度文档仅列 BE-02～19 待开发，未找到 BE-05～19 原始逐项名称，以下为候选范围映射，待 PROJECT-CTRL 核对原始分工，不视为重新编号或正式冻结。所有路径相对 /api/v1。
+
+| 编号 | 业务范围 / 建议负责人 | 接口 | 依赖 | 实现状态 | 验收标准 |
+|---|---|---|---|---|---|
+| BE-01 | 官方周榜采集 / CORE | 内部采集服务 | HTTP adapter | 部分 | F07-02/04/05/06：真实响应、数量校验、首排名去重、异常分类 |
+| BE-02 | 持久化任务调度 / CORE | POST /collection/run、POST /tasks/{task_id}/retry | DB、01 | 部分 | BE-AC-01/02/05：领取互斥、预算、超时、取消及恢复 |
+| BE-03 | 周期状态机 / CORE | GET /collection/overview、/periods | 02 | 部分 | BE-AC-03/04/05：跨周、回拨、截止、补偿及首次豁免 |
+| BE-04 | 快照及查询 / CORE | GET /weekly、/periods、/periods/missed | 01～03 | 部分；三个查询路由已接入 | F07-07/11、BE-AC-02：唯一快照与任务成功原子提交；真实历史及筛选 |
+| BE-05 | 采集管理 / CORE | GET /collection/overview、POST /collection/run | 02～04 | 未实现业务路由 | F08-01/02/05：真实状态、手动门禁与确认 |
+| BE-06 | 任务管理及日志 / CORE | GET /tasks、/tasks/{task_id}、/tasks/{task_id}/events、/tasks/{task_id}/raw/{raw_id}；POST /tasks/{task_id}/retry | 02～04 | 未实现业务路由 | F08-03/04/06/07/09：分页、脱敏、原始数据、幂等重试 |
+| BE-07 | 项目身份归并 / CORE | GET /repositories/resolve | 04 | 部分：有效身份视图；归并服务待实现 | BE-AC-06/07：历史、收藏、会话保留；同名不同ID隔离 |
+| BE-08 | 项目资料增强 / CORE | POST /collection/metadata/retry | 02、07 | 未实现业务路由 | BE-AC-08：部分失败保留有效字段，独立重试 |
+| BE-09 | 项目详情 / CORE | GET /repositories/{repository_id} | 04、07、08 | 未实现业务路由 | F05-01/02：来源快照与最新资料分离 |
+| BE-10 | README / CORE | GET /repositories/{repository_id}/readme；POST 同路径 /refresh | 02、07 | 未实现业务路由 | BE-AC-09、DEC-82/83：缓存、版本、手动优先、失败保留 |
+| BE-11 | 历史统计与归档 / CORE | GET /repositories/{repository_id}/history、/periods、/periods/missed | 04、07 | 部分：归档查询已有 | F02、F05-09～11：有效快照统计、缺口不补零、历史不覆盖 |
+| BE-12 | 全局搜索 / CORE | GET /search | 07～09 | 未实现业务路由 | DEC-80、DB-AC-16：多词AND、等级计数、稳定分页、万条500ms端到端 |
+| BE-13 | 收藏 / CORE | GET /favorites；GET/PUT/DELETE /repositories/{repository_id}/favorite | 07、09 | 未实现业务路由 | F04、DEC-81：幂等、持久化、筛选排序、并发唯一 |
+| BE-14 | AI 中文介绍 / AI 专项 | POST /repositories/{repository_id}/introduction/regenerate、/collection/introductions/retry | 02、07、10、17 | 未实现业务路由 | BE-AC-10/11：版本保护、失败保留、异步不阻塞 |
+| BE-15 | AI 会话与上下文 / AI 专项 | /repositories/{repository_id}/sessions、/sessions/{session_id}、/sessions/{session_id}/model、/sessions/{session_id}/messages | 07、10、17 | 待专项核实 | BE-AC-12/15：项目隔离、预算、先保存问题 |
+| BE-16 | AI 生成与 SSE / AI 专项（全局事件需协调） | POST /sessions/{session_id}/messages、/sessions/{session_id}/messages/{message_id}/regenerate、/generations/{generation_id}/stop；GET /generations/{generation_id}、/generations/{generation_id}/events、/events | 02、15、17 | 契约已有，流逻辑待实现 | BE-AC-13～16：终态唯一、断线恢复、原子替换 |
+| BE-17 | 系统及模型配置 / SYSTEM 专项 | GET /system/status；/settings/general、/settings/github、/settings/github/test、/settings/collection、/settings/models 及其 test、selection、{model_id} 子路由 | DB、密钥适配器 | 部分：系统状态已有，配置待专项核实 | F09、DEC-57/89：掩码、草稿测试、在途保护 |
+| BE-18 | 备份及导出 / DATA 专项 | GET /data/info、/backups、/backups/{backup_id}、/backups/{backup_id}/download、/data/export；POST /backups | DB、02、04 | 待专项核实 | F10-01/02、BE-AC-17：一致快照、无密钥、失败不回滚榜单 |
+| BE-19 | 恢复与维护 / DATA 专项 | POST /restores/preview、/restores；DELETE /restores/preview/{preview_id}；GET /restores/{restore_id} | 02、18、SYSTEM | 部分：维护基础已有，恢复待实现 | B01～10、BE-AC-18～21：前置备份、校验、回滚、代次隔离 |
+
+测试状态：以上各业务任务均未在本轮执行测试；BE-01～04 已有部分测试代码，不能视为通过。既有基础工程 18 passed 与契约生成验证见基础及 API 状态文档，不等同于业务验收。候选映射仅供总控确认，CORE 不自行开发 AI、系统设置、备份恢复。
+
+遗漏及跨专项接口：全局 SSE 事件发布/重连、维护门禁及 data_epoch、后置任务可靠派发、密钥保护、磁盘不足、单实例、数据库迁移、历史身份归并对 AI/收藏影响、性能与前端联调，纳入现有任务和 QA-01～12，不另造 BE 编号。CORE 提供队列及业务事件，AI/SYSTEM/DATA 具体消费者由总控分配；未接入消费者不得标记成功。
+
+第一批实施顺序：复用 queue、periods、policy、trending、parser、queries；补齐 Worker 与生命周期、原始数据持久化、项目最小身份、快照/任务/后置派发原子提交、手动触发最小入口。网络不持有写事务；完整管理查询留第二批。当前仅完成分支同步与候选任务梳理，未修改业务代码，未运行测试，第一批仍 IN_PROGRESS。
