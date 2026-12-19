@@ -1,14 +1,14 @@
 """Model read operations and non-persistent connection tests."""
 import asyncio
 import json
-from time import monotonic
-from uuid import UUID
+from time import monotonic, time
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.api.errors import APIError
-from github_weekly.api.schemas import ConnectionResult, ModelConfig, ModelSelection, ModelTest
+from github_weekly.api.schemas import ConnectionResult, ModelConfig, ModelSelection, ModelTest, ModelDraft, ModelUpdate, ModelDelete, Deleted
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import (
     AiModelConfigs, AppSettings, ChatGenerations, RepositoryIntroductions,
@@ -114,3 +114,154 @@ class ModelService:
             latency_ms=int((monotonic() - start) * 1000), error_code=error,
             rate_limit_remaining=None, rate_limit_reset_at=None,
         )
+
+    @staticmethod
+    def _validate_draft(draft: ModelDraft) -> None:
+        if not draft.name.strip() or not draft.model_name.strip():
+            raise APIError(422, "VALIDATION_ERROR", "模型名称不能为空")
+        if draft.base_url.username or draft.base_url.password or draft.base_url.query or draft.base_url.fragment:
+            raise APIError(422, "VALIDATION_ERROR", "模型地址不得包含凭证")
+        # Parameters are persisted, so only explicitly supported non-secret keys are accepted.
+        if any(key not in {"temperature", "top_p", "max_tokens", "num_ctx", "num_predict", "timeout"} for key in draft.parameters):
+            raise APIError(422, "VALIDATION_ERROR", "存在不支持的模型参数")
+
+    async def _write_key(self, reference: UUID, value: str | None) -> None:
+        try:
+            if value is None:
+                await asyncio.to_thread(self.secrets.clear, reference)
+            else:
+                await asyncio.to_thread(self.secrets.set, reference, value)
+        except Exception:
+            raise APIError(500, "STORAGE_FAILURE", "模型凭证写入失败") from None
+
+    @staticmethod
+    async def _selection(session: AsyncSession) -> ModelSelection:
+        default = await session.get(AppSettings, "default_chat_model_id")
+        intro = await session.get(AppSettings, "introduction_model_id")
+        return ModelSelection.model_validate({
+            "default_chat_model_id": json.loads(default.value_json) if default else None,
+            "introduction_model_id": json.loads(intro.value_json) if intro else None,
+            "revision": max(default.revision if default else 0, intro.revision if intro else 0),
+        })
+
+    async def _save_selection(self, session: AsyncSession, body: ModelSelection) -> ModelSelection:
+        current = await self._selection(session)
+        if current.revision != body.revision:
+            raise APIError(409, "REVISION_CONFLICT", "模型选择已变更")
+        for model_id in (body.default_chat_model_id, body.introduction_model_id):
+            if model_id is not None and not (await self._find(session, model_id)).enabled:
+                raise APIError(409, "MODEL_NOT_CONFIGURED", "请选择启用的模型")
+        revision = current.revision + 1
+        for key, value in (("default_chat_model_id", body.default_chat_model_id),
+                           ("introduction_model_id", body.introduction_model_id)):
+            row = await session.get(AppSettings, key)
+            encoded = json.dumps(str(value) if value else None)
+            if row is None:
+                session.add(AppSettings(key=key, value_json=encoded, revision=revision, updated_at=int(time()*1000)))
+            else:
+                row.value_json = encoded
+                row.revision = revision
+                row.updated_at = int(time()*1000)
+        return body.model_copy(update={"revision": revision})
+
+    async def update_selection(self, body: ModelSelection) -> ModelSelection:
+        async with self.database.transaction(immediate=True) as session:
+            return await self._save_selection(session, body)
+
+    async def create_model(self, draft: ModelDraft) -> ModelConfig:
+        self._validate_draft(draft)
+        model_id = uuid4()
+        reference = uuid4() if draft.key_action == "replace" else None
+        if reference and (draft.api_key is None or not draft.api_key.get_secret_value()):
+            raise APIError(422, "VALIDATION_ERROR", "请输入模型密钥")
+        try:
+            async with self.database.transaction(immediate=True) as session:
+                if reference and draft.api_key:
+                    await self._write_key(reference, draft.api_key.get_secret_value())
+                now = int(time()*1000)
+                row = AiModelConfigs(id=str(model_id), name=draft.name, provider=draft.provider,
+                    base_url=str(draft.base_url), model_name=draft.model_name,
+                    secret_ref=str(reference) if reference else None, enabled=int(draft.enabled),
+                    parameters_json=json.dumps(draft.parameters), revision=0,
+                    connection_status="untested", tested_at=None, created_at=now, updated_at=now)
+                session.add(row)
+                await session.flush()
+                selection = await self._selection(session)
+                if draft.enabled and selection.default_chat_model_id is None:
+                    await self._save_selection(session, selection.model_copy(update={"default_chat_model_id": model_id}))
+                result = await self._view(session, row)
+            return result
+        except BaseException:
+            if reference:
+                await self._write_key(reference, None)
+            raise
+
+    async def update_model(self, model_id: UUID, body: ModelUpdate) -> ModelConfig:
+        draft = body.draft
+        self._validate_draft(draft)
+        new_ref = uuid4() if draft.key_action == "replace" else None
+        old_ref = None
+        try:
+            async with self.database.transaction(immediate=True) as session:
+                row = await self._find(session, model_id)
+                if row.revision != body.revision:
+                    raise APIError(409, "REVISION_CONFLICT", "模型配置已变更")
+                if await self.in_use(session, row.id):
+                    raise APIError(409, "MODEL_IN_USE", "模型正在使用")
+                selection = await self._selection(session)
+                if not draft.enabled and model_id in (selection.default_chat_model_id, selection.introduction_model_id):
+                    raise APIError(409, "CONFIRMATION_REQUIRED", "请先调整模型选择")
+                if draft.key_action == "keep" and row.secret_ref and (row.provider != draft.provider or row.base_url.rstrip("/") != str(draft.base_url).rstrip("/")):
+                    raise APIError(422, "VALIDATION_ERROR", "修改服务地址或类型时须重新指定密钥")
+                if new_ref:
+                    if draft.api_key is None or not draft.api_key.get_secret_value():
+                        raise APIError(422, "VALIDATION_ERROR", "请输入模型密钥")
+                    await self._write_key(new_ref, draft.api_key.get_secret_value())
+                if draft.key_action != "keep":
+                    old_ref = row.secret_ref
+                    row.secret_ref = str(new_ref) if new_ref else None
+                row.name = draft.name
+                row.provider = draft.provider
+                row.base_url = str(draft.base_url)
+                row.model_name = draft.model_name
+                row.enabled = int(draft.enabled)
+                row.parameters_json = json.dumps(draft.parameters)
+                row.revision += 1
+                row.connection_status = "untested"
+                row.tested_at = None
+                row.updated_at = int(time()*1000)
+                result = await self._view(session, row)
+        except BaseException:
+            if new_ref:
+                await self._write_key(new_ref, None)
+            raise
+        if old_ref:
+            await self._write_key(UUID(old_ref), None)
+        return result
+
+    async def delete_model(self, model_id: UUID, body: ModelDelete) -> Deleted:
+        async with self.database.transaction(immediate=True) as session:
+            row = await self._find(session, model_id)
+            if row.revision != body.revision:
+                raise APIError(409, "REVISION_CONFLICT", "模型配置已变更")
+            if await self.in_use(session, row.id):
+                raise APIError(409, "MODEL_IN_USE", "模型正在使用")
+            selection = await self._selection(session)
+            changes = {}
+            if selection.default_chat_model_id == model_id:
+                other = await session.scalar(select(AiModelConfigs.id).where(
+                    AiModelConfigs.id != row.id, AiModelConfigs.enabled == 1).limit(1))
+                if other and body.replacement_default_id is None:
+                    raise APIError(409, "CONFIRMATION_REQUIRED", "请选择替代默认模型")
+                changes["default_chat_model_id"] = body.replacement_default_id
+            if selection.introduction_model_id == model_id:
+                changes["introduction_model_id"] = body.replacement_introduction_id
+            if model_id in changes.values():
+                raise APIError(422, "VALIDATION_ERROR", "替代模型不能是待删除模型")
+            if changes:
+                await self._save_selection(session, selection.model_copy(update=changes))
+            reference = row.secret_ref
+            await session.delete(row)
+        if reference:
+            await self._write_key(UUID(reference), None)
+        return Deleted(id=model_id, deleted=True)
