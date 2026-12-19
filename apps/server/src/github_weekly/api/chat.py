@@ -2,7 +2,8 @@
 
 from uuid import UUID
 from typing import Annotated
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
+from github_weekly.modules.ai_chat.session_service import SessionService
 from .errors import NotImplementedAPI
 from .schemas import (
     CursorPage,
@@ -24,27 +25,31 @@ PageNumber = Annotated[int, Query(ge=1)]
 
 
 @router.get("/repositories/{repository_id}/sessions", operation_id="list_sessions", summary="项目会话历史", response_model=Envelope[Page[Session]])
-async def list_sessions(repository_id: UUID, page: PageNumber = 1) -> Envelope[Page[Session]]:
+async def list_sessions(request: Request, repository_id: UUID, page: PageNumber = 1) -> Envelope[Page[Session]]:
     """项目会话历史。"""
-    raise NotImplementedAPI()
+    service = SessionService(request.app.state.database)
+    return Envelope(data=await service.list(repository_id, page), data_epoch=request.app.state.runtime.data_epoch)
 
 
 @router.post("/repositories/{repository_id}/sessions", operation_id="create_session", summary="新建会话", response_model=Envelope[Session], status_code=201)
-async def create_session(repository_id: UUID, body: SessionCreate) -> Envelope[Session]:
+async def create_session(request: Request, repository_id: UUID, body: SessionCreate) -> Envelope[Session]:
     """新建会话。"""
-    raise NotImplementedAPI()
+    service = SessionService(request.app.state.database)
+    return Envelope(data=await service.create(repository_id, body.model_id), data_epoch=request.app.state.runtime.data_epoch)
 
 
 @router.get("/sessions/{session_id}", operation_id="get_session", summary="会话状态", response_model=Envelope[Session])
-async def get_session(session_id: UUID) -> Envelope[Session]:
+async def get_session(request: Request, session_id: UUID) -> Envelope[Session]:
     """会话状态。"""
-    raise NotImplementedAPI()
+    service = SessionService(request.app.state.database)
+    return Envelope(data=await service.get(session_id), data_epoch=request.app.state.runtime.data_epoch)
 
 
 @router.put("/sessions/{session_id}/model", operation_id="select_session_model", summary="切换后续请求模型", response_model=Envelope[Session])
-async def select_session_model(session_id: UUID, body: SessionModel) -> Envelope[Session]:
+async def select_session_model(request: Request, session_id: UUID, body: SessionModel) -> Envelope[Session]:
     """切换后续请求模型。"""
-    raise NotImplementedAPI()
+    service = SessionService(request.app.state.database)
+    return Envelope(data=await service.select_model(session_id, body.model_id), data_epoch=request.app.state.runtime.data_epoch)
 
 
 @router.delete("/sessions/{session_id}", operation_id="delete_session", summary="安全停止后删除会话", response_model=Envelope[Deleted])
@@ -54,9 +59,10 @@ async def delete_session(session_id: UUID) -> Envelope[Deleted]:
 
 
 @router.get("/sessions/{session_id}/messages", operation_id="list_messages", summary="最近50条，向上加载", response_model=Envelope[CursorPage[Message]])
-async def list_messages(session_id: UUID, before_sequence: int | None = None) -> Envelope[CursorPage[Message]]:
+async def list_messages(request: Request, session_id: UUID, before_sequence: int | None = None) -> Envelope[CursorPage[Message]]:
     """最近50条，向上加载。"""
-    raise NotImplementedAPI()
+    service = SessionService(request.app.state.database)
+    return Envelope(data=await service.messages(session_id, before_sequence), data_epoch=request.app.state.runtime.data_epoch)
 
 
 @router.post("/sessions/{session_id}/messages", operation_id="send_message", summary="持久化问题后创建生成任务", response_model=Envelope[Generation], status_code=202)
