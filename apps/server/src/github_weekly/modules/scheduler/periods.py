@@ -49,6 +49,12 @@ async def reconcile(session: AsyncSession, now: int) -> CollectionPeriods | None
     for period in await session.scalars(select(CollectionPeriods).where(
         CollectionPeriods.status == "pending"
     )):
+        # 仅调整当前未决算周期；历史终态与快照不变。
+        if period.period_start_date == policy.monday_of(now).isoformat():
+            cutoff = policy.deadline_at(date.fromisoformat(period.period_start_date))
+            if period.deadline_at != cutoff:
+                period.deadline_at = cutoff
+                period.updated_at = now
         snapshot = await session.scalar(select(WeeklySnapshots).where(
             WeeklySnapshots.period_id == period.id
         ))
