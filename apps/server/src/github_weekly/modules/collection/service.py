@@ -7,7 +7,12 @@ from dataclasses import dataclass
 import httpx
 import structlog
 
+from github_weekly.infrastructure.database.connection import Database
+from github_weekly.infrastructure.database.models import CollectionRawData, TaskAttempts
+from github_weekly.shared.time import new_id, utc_ms
+
 from github_weekly.infrastructure.github.trending import (
+    TRENDING_URL,
     REQUEST_TIMEOUT_SECONDS,
     TrendingFetchError,
     TrendingResponse,
@@ -79,3 +84,41 @@ async def collect_validated(
             effective_count=len(parsed.items),
         )
         return ValidatedCollection(response, parsed)
+
+
+async def archive_response(
+    database: Database, attempt_id: str, response: TrendingResponse
+) -> str:
+    """在独立短事务中保存原始响应，解析失败时仍保留证据。
+
+    Args:
+        database: 当前应用数据库。
+        attempt_id: 已持久化的执行尝试。
+        response: HTTP 适配器返回的完整响应。
+
+    Returns:
+        原始响应记录 ID。
+    """
+    async with database.transaction(immediate=True) as session:
+        attempt = await session.get(TaskAttempts, attempt_id)
+        if attempt is None or attempt.status != "running":
+            raise ValueError("采集尝试不存在或已结束")
+        raw_id = str(new_id())
+        session.add(
+            CollectionRawData(
+                id=raw_id,
+                attempt_id=attempt_id,
+                source_url=TRENDING_URL,
+                http_status=response.status,
+                content_type=response.content_type or None,
+                content_encoding="identity",
+                response_body=response.body,
+                content_hash=response.content_hash,
+                content_size=len(response.body),
+                fetched_at=response.fetched_at,
+                created_at=utc_ms(),
+            )
+        )
+        attempt.fetched_at = response.fetched_at
+        await session.flush()
+    return raw_id
