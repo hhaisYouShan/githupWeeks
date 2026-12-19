@@ -1,6 +1,9 @@
-import {Link,Routes,Route} from 'react-router-dom';
+import {Link,Routes,Route,useNavigate,useLocation,useSearchParams} from 'react-router-dom';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
+import {useEffect,useRef} from 'react';
 import {usePreferences} from '../stores/preferences';
-import {Button,State} from '../shared/WeeklyUI';
+import {Button,State,SearchBox} from '../shared/WeeklyUI';
+import {systemService} from '../services/system';
 import RepositoryList from '../features/weekly/RepositoryList';
 import ArchiveList from '../features/archive/ArchiveList';
 import CollectionPage from '../features/collection/CollectionPage';
@@ -10,6 +13,14 @@ import ProjectPage from '../features/project/ProjectPage';
 import '../weekly-demo.css';
 
 export default function App(){
- const {theme,sidebar,toggleSidebar}=usePreferences();
- return <div className="gw-demo" data-theme={theme}><header><strong>GitHub Weekly</strong><nav><Link to="/">每周榜单</Link><Link to="/favorites">我的收藏</Link><Link to="/search">全局搜索</Link><Link to="/collection">采集管理</Link><Link to="/settings">系统设置</Link></nav></header><div className="gw-shell">{sidebar&&<aside><h3>历史归档</h3><ArchiveList/><Link to="/missing">漏采记录</Link></aside>}<main><Button onClick={toggleSidebar}>切换侧栏</Button><Routes><Route path="/" element={<RepositoryList mode="weekly"/>}/><Route path="/weekly/:date" element={<RepositoryList mode="weekly"/>}/><Route path="/search" element={<RepositoryList mode="search"/>}/><Route path="/favorites" element={<RepositoryList mode="favorites"/>}/><Route path="/project/:owner/:repo" element={<ProjectPage/>}/><Route path="/missing" element={<><h1>漏采记录</h1><ArchiveList missed/></>}/><Route path="/collection" element={<CollectionPage/>}/><Route path="/collection/:runId" element={<TaskPage/>}/><Route path="/settings" element={<SettingsPage/>}/><Route path="*" element={<><State kind="empty" title="404"/><Link to="/">返回首页</Link></>}/></Routes></main></div></div>;
+ const {theme,sidebar,toggleSidebar,setTheme}=usePreferences();
+ const navigate=useNavigate(),location=useLocation(),[params]=useSearchParams();
+ const client=useQueryClient();
+ const status=useQuery({queryKey:['system-status'],queryFn:({signal})=>systemService.status(signal),refetchInterval:15000,retry:false});
+ const epoch=useRef<string|null>(null);
+ useEffect(()=>{const next=status.data?.data_epoch;if(!next)return;if(epoch.current&&epoch.current!==next){void client.cancelQueries({predicate:q=>q.queryKey[0]!=='system-status'}).then(()=>client.resetQueries({predicate:q=>q.queryKey[0]!=='system-status'}))}epoch.current=next},[status.data?.data_epoch,client]);
+ const state=status.data?.data;
+ const weekly=location.pathname==='/'||location.pathname.startsWith('/weekly/');
+ const links=[['/','每周榜单'],['/favorites','我的收藏'],['/archive','历史归档'],['/missing','漏采记录'],['/collection','采集管理'],['/settings','系统设置']];
+ return <div className="gw-demo" data-theme={theme}><header><Button aria-label="切换侧栏" onClick={toggleSidebar}>☰</Button><strong>◉ GitHub Weekly</strong><SearchBox value={params.get('q')??''} onSearch={q=>navigate('/search?'+new URLSearchParams({q}))}/><a href="https://github.com/trending?since=weekly" target="_blank" rel="noreferrer">GitHub Trending ↗</a><Button aria-label="切换主题" onClick={()=>setTheme(theme==='light'?'dark':theme==='dark'?'system':'light')}>◐</Button><Button onClick={()=>navigate('/settings')}>⚙</Button><small>{status.isError?'系统连接失败':!state?'连接中':state.maintenance_mode?'维护中':state.ready?'系统就绪':'系统未就绪'}</small></header><div className="gw-shell">{sidebar&&!location.pathname.startsWith('/project/')&&<aside><nav>{links.map(([path,label])=><Button key={path} aria-current={location.pathname===path?'page':undefined} onClick={()=>navigate(path)}>{label}</Button>)}</nav><ArchiveList/></aside>}<main className={weekly?'gw-weekly':undefined}>{status.isPending?<State kind="loading" title="正在连接系统"/>:status.isError?<State kind="error" title={status.error.message} retry={()=>void status.refetch()}/>:state?.maintenance_mode?<State kind="error" title={state.maintenance_reason??'系统维护中'} retry={()=>void status.refetch()}/>:!state?.ready?<State kind="loading" title="系统尚未就绪" retry={()=>void status.refetch()}/>:<Routes><Route path="/" element={<RepositoryList mode="weekly"/>}/><Route path="/weekly/:date" element={<RepositoryList mode="weekly"/>}/><Route path="/search" element={<RepositoryList mode="search"/>}/><Route path="/favorites" element={<RepositoryList mode="favorites"/>}/><Route path="/project/:owner/:repo" element={<ProjectPage/>}/><Route path="/archive" element={<><h1>历史归档</h1><ArchiveList/></>}/><Route path="/missing" element={<><h1>漏采记录</h1><ArchiveList missed/></>}/><Route path="/collection" element={<CollectionPage/>}/><Route path="/collection/:runId" element={<TaskPage/>}/><Route path="/settings" element={<SettingsPage/>}/><Route path="*" element={<><State kind="empty" title="404"/><Link to="/">返回首页</Link></>}/></Routes>}</main></div></div>;
 }
