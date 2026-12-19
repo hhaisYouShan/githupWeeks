@@ -11,6 +11,14 @@ from github_weekly.modules.snapshot import queries
 from .errors import APIError
 from .schemas import Archive, Envelope, ErrorResponse, Weekly
 
+def _ready_database(request: Request) -> Database:
+    """未启动或未完成恢复时，不访问未初始化的数据库。"""
+    database = getattr(request.app.state, "database", None)
+    if not request.app.state.runtime.ready or database is None:
+        raise APIError(503, "MAINTENANCE", "系统尚未就绪")
+    return database
+
+
 router = APIRouter(
     tags=["weekly"],
     responses={code: {"model": ErrorResponse} for code in (400, 404, 409, 422, 429, 500, 503)},
@@ -31,7 +39,7 @@ async def weekly(
     sort: queries.Sort = "rank",
 ) -> Envelope[Weekly]:
     """日期取北京时间周一。已登记但没有快照时仍返回周期状态和手动入口。"""
-    database: Database = request.app.state.database
+    database = _ready_database(request)
     async with database.transaction() as session:
         # 多次 SELECT 要看到同一版本，避免穿插 Worker 提交造成数量和明细不符。
         await session.execute(text("BEGIN"))
@@ -44,7 +52,7 @@ async def weekly(
 
 
 async def _archive(request: Request, *, missed: bool) -> Envelope[Archive]:
-    database: Database = request.app.state.database
+    database = _ready_database(request)
     async with database.transaction() as session:
         data = Archive(periods=await queries.periods(session, missed=missed))
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
