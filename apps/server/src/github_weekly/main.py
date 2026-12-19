@@ -1,4 +1,5 @@
 """FastAPI 组合入口，基础服务与业务就绪状态分离。"""
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -19,8 +20,35 @@ from github_weekly.infrastructure.database.initialize import initialize_database
 from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
 from github_weekly.modules.system.router import router
+from github_weekly.modules.scheduler import periods, policy
+from github_weekly.modules.task import queue, execute_collection
+from github_weekly.shared.time import utc_ms
+from github_weekly.infrastructure.database.connection import Database
 
 logger = structlog.get_logger(__name__)
+
+
+async def collection_loop(app: FastAPI, database: Database) -> None:
+    """启动恢复后持续领取任务，正常计划与唤醒补偿分别处理。"""
+    previous = app.state.clock()
+    async with database.transaction(immediate=True) as session:
+        await periods.schedule(session, previous, "startup")
+    while True:
+        now = app.state.clock()
+        scheduled = policy.scheduled_at(policy.monday_of(now))
+        trigger: periods.Trigger = "poll"
+        if now - previous > 5000:
+            trigger = "wakeup"
+        elif previous < scheduled <= now:
+            trigger = "scheduled"
+        previous = now
+        if app.state.runtime.ready:
+            async with database.transaction(immediate=True) as session:
+                await periods.schedule(session, now, trigger)
+                claim = await queue.claim(session, now)
+            if claim:
+                await execute_collection(database, claim)
+        await asyncio.sleep(0.5)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -32,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         prepare_directories(root)
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
+        worker: asyncio.Task[None] | None = None
         try:
             configure_logging(config.log_level, root / "logs")
             app.state.secrets = SecretStore(root)
@@ -48,9 +77,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception as exc:
                 app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
                 logger.error("database.startup_failed", module="system", message="数据库启动检查失败", error_type=type(exc).__name__)
+            if app.state.database is not None and not app.state.runtime.maintenance_reason:
+                app.state.runtime.ready = True
+                worker = asyncio.create_task(collection_loop(app, app.state.database))
             yield
         finally:
             app.state.runtime.ready = False
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
             logger.info("system.stopped", module="system", message="基础服务停止")
             try:
                 if getattr(app.state, "database", None) is not None:
@@ -60,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="GitHub Weekly", version="0.1.0", lifespan=lifespan)
     app.state.runtime = Runtime()
+    app.state.clock = utc_ms
     app.add_middleware(RequestMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     app.include_router(router)
