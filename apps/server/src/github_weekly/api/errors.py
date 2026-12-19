@@ -29,16 +29,22 @@ def error_response(request: Request, status: int, code: str, message: str,
     return JSONResponse(status_code=status, content=body.model_dump(mode="json"))
 
 
-async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
+async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, APIError):
+        raise exc
     return error_response(request, exc.status, exc.code, exc.message)
 
 
-async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, RequestValidationError):
+        raise exc
     fields: list[JsonValue] = [{"location": [str(x) for x in e["loc"]], "type": e["type"]} for e in exc.errors()]
     return error_response(request, 422, "VALIDATION_ERROR", "请求参数无效", {"fields": fields})
 
 
-async def http_error_handler(request: Request, exc: HTTPException) -> JSONResponse:
+async def http_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, HTTPException):
+        raise exc
     response = error_response(request, exc.status_code, "HTTP_ERROR", "HTTP 请求失败")
     if exc.headers:
         response.headers.update(exc.headers)
