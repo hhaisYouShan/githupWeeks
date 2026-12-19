@@ -18,6 +18,14 @@ from github_weekly.shared.time import new_id, week_start
 ZONE = ZoneInfo("Asia/Shanghai")
 RETRY_MINUTES = (5, 15, 30)
 WEEK = timedelta(weeks=1)
+# 临时验收规则：PROJECT-CTRL 确认恢复后改回 5（周六零点）。
+COLLECTION_DEADLINE_DAYS = 6
+
+
+def deadline_at(monday: date) -> int:
+    """北京时间周期截止，临时延长至周日零点。"""
+    deadline = datetime.combine(monday + timedelta(days=COLLECTION_DEADLINE_DAYS), time.min, ZONE)
+    return int(deadline.timestamp() * 1000)
 
 
 def monday_of(now: int) -> date:
@@ -32,8 +40,7 @@ def scheduled_at(monday: date) -> int:
 
 def new_period(monday: date, now: int, *, first: bool = False) -> CollectionPeriods:
     """首次启用前没有漏采，长期离线期间仅登记已截止周期。"""
-    deadline = datetime.combine(monday + timedelta(days=5), time.min, ZONE)
-    cutoff = int(deadline.timestamp() * 1000)
+    cutoff = deadline_at(monday)
     year, week, _ = monday.isocalendar()
     return CollectionPeriods(
         id=str(new_id()), period_key=f"{year}-W{week:02d}", period_start_date=monday.isoformat(),
@@ -111,7 +118,7 @@ async def manual_gate(session: AsyncSession, now: int) -> ActionGate:
     )):
         return denied("COLLECTION_ALREADY_SUCCEEDED", "本周已采集")
     if not period or not in_window(period, now):
-        return denied("COLLECTION_WINDOW_CLOSED", "仅北京时间周一 09:00 至周六 00:00 前可采集")
+        return denied("COLLECTION_WINDOW_CLOSED", "仅北京时间周一 09:00 至周日 00:00 前可采集（临时验收规则）")
     if now < await rate_limit(session):
         return denied("RATE_LIMITED", "GitHub 限流中，请等待允许请求的时间")
     active = await running(session)
