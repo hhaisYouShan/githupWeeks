@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from typing import TYPE_CHECKING
 
 import structlog
 
@@ -87,7 +88,8 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
                 task.payload_json = json.dumps(payload)
             queue.finish(session, task, now, status, "采集未完成", attempt, code,
                          max(0, now - attempt.started_at))
-            if status == "failed" and period.status == "pending":
+            if (status == "failed" and period.status == "pending"
+                    and attempt.budget_kind != "none"):
                 due = policy.retry_time(period, now, retry_at)
                 period.next_retry_at = due
                 if due is not None and not await queue.pending(session, period.id):
@@ -96,8 +98,6 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
     if status == "interrupted":
         raise asyncio.CancelledError
 
-
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from github_weekly.modules.task.queue import Claim
