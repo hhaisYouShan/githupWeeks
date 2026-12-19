@@ -1,23 +1,24 @@
 """首次初始化及启动检查；不启动采集，不自动升级已有未知版本数据库。"""
 import asyncio
 import json
-from datetime import datetime, time, timedelta, UTC
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
 
+from github_weekly.modules.scheduler.policy import new_period
 from github_weekly.shared.time import new_id, utc_ms, week_start
+
 from .connection import Database
 from .verification import verify_database
 
-ZONE = ZoneInfo("Asia/Shanghai")
-
 
 def migrate_new(path: Path) -> None:
+    """只对新库执行正式 Alembic 迁移。"""
     config = Config(str(Path(__file__).resolve().parents[4] / "alembic.ini"))
     config.attributes["database_path"] = path
     command.upgrade(config, "head")
@@ -32,18 +33,11 @@ async def seed(database: Database, now: datetime) -> tuple[UUID, str | None]:
         existing = (await session.execute(text("SELECT count(*) FROM collection_periods"))).scalar_one()
         if existing:
             raise RuntimeError("Missing system state for existing periods")
-        monday = week_start(now)
-        start = datetime.combine(monday, time(9), ZONE)
-        deadline = datetime.combine(monday + timedelta(days=5), time(0), ZONE)
         stamp = int(now.timestamp() * 1000)
-        period_id, epoch = str(new_id()), new_id()
-        await session.execute(text("""
-            INSERT INTO collection_periods
-            (id,period_key,period_start_date,scheduled_at,deadline_at,status,is_first_period,created_at,updated_at,finalized_at)
-            VALUES (:id,:day,:day,:start,:deadline,:status,1,:stamp,:stamp,:finalized)
-        """), {"id":period_id,"day":monday.isoformat(),"start":int(start.timestamp()*1000),
-                "deadline":int(deadline.timestamp()*1000),"status":"exempt" if now >= deadline else "pending",
-                "stamp":stamp,"finalized":stamp if now >= deadline else None})
+        period = new_period(week_start(now), stamp, first=True)
+        session.add(period)
+        await session.flush()
+        period_id, epoch = period.id, new_id()
         await session.execute(text("""
             INSERT INTO system_state (id,initialized_at,first_period_id,data_epoch,updated_at)
             VALUES (1,:stamp,:period,:epoch,:stamp)
@@ -56,13 +50,14 @@ async def seed(database: Database, now: datetime) -> tuple[UUID, str | None]:
         return epoch, None
 
 
-async def initialize_database(path: Path) -> tuple[Database, UUID, str | None]:
+async def initialize_database(path: Path, *, clock: Callable[[], int] = utc_ms) -> tuple[Database, UUID, str | None]:
+    """首次初始化或打开已验证的现有数据库。"""
     if not path.exists():
         await asyncio.to_thread(migrate_new, path)
     database = Database(path)
     try:
         await verify_database(database)
-        epoch, reason = await seed(database, datetime.now(UTC))
+        epoch, reason = await seed(database, datetime.fromtimestamp(clock() / 1000, UTC))
         return database, epoch, reason
     except BaseException:
         await database.close()
@@ -70,6 +65,7 @@ async def initialize_database(path: Path) -> tuple[Database, UUID, str | None]:
 
 
 async def persist_maintenance(database: Database, reason: str | None) -> None:
+    """持久化维护状态，同时暂停调度。"""
     async with database.transaction(immediate=True) as session:
         await session.execute(text("UPDATE system_state SET maintenance_mode=:mode, maintenance_reason=:reason, scheduler_paused=:mode, updated_at=:now WHERE id=1"),
                               {"mode":int(reason is not None),"reason":reason,"now":utc_ms()})
