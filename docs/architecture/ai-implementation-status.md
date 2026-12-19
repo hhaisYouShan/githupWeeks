@@ -27,3 +27,7 @@
 ## 恢复入口
 
 核查本分支最新提交、冻结契约及 AI 模块实际代码，直接补齐第一批未完成业务；运行 Pytest 和 Pyright，更新本文件并随代码提交。第一批验收完成后进入 AI 项目介绍生成业务。
+
+## 第一批实际代码增量
+
+PROJECT-CTRL 已确认凭证职责边界，无需等待 BE-SYSTEM。新增 modules/settings/providers.py（06a0adffdf67fdd8ac4b9040e1d73d3955520b3a），实现统一协议、DeepSeek/OpenAI Compatible 与 Ollama HTTP 适配、普通及流式生成、连接探测及安全错误映射。AI-01/02/03/08 已有初步代码，AI-04 仅 Provider 层实现，尚未接入 API。AI-05/06/07/09 未完成。使用现有 httpx 依赖，未新增依赖或修改契约。待核查 base_url 约定、模型参数透传、总时限及取消语义、凭证和日志安全、真实 SDK/HTTP 选型与架构一致性。Pytest/Pyright 未运行，真实模型未验证。下一步直接实现模型配置持久化、Keyring 补偿、默认选择及路由接入，补充测试。不合并 master。
