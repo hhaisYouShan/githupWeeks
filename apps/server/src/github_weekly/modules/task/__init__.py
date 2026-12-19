@@ -41,6 +41,7 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
     code = "INTERNAL_ERROR"
     retry_at: int | None = None
     status = "failed"
+    shutting_down = False
     job = asyncio.create_task(collect())
     try:
         while not job.done():
@@ -65,6 +66,7 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
     except TimeoutError:
         code = "TIMEOUT"
     except asyncio.CancelledError:
+        shutting_down = True
         job.cancel()
         await asyncio.gather(job, return_exceptions=True)
         status, code = "interrupted", "INTERRUPTED"
@@ -95,7 +97,7 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
                 if due is not None and not await queue.pending(session, period.id):
                     await queue.enqueue(session, period, now, "retry",
                                         parent=task.id, available=due)
-    if status == "interrupted":
+    if shutting_down:
         raise asyncio.CancelledError
 
 
