@@ -21,7 +21,7 @@ from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
 from github_weekly.modules.system.router import router
 from github_weekly.modules.scheduler import periods, policy
-from github_weekly.modules.task import queue, execute_collection
+from github_weekly.modules.task import execute_collection, queue
 from github_weekly.shared.time import utc_ms
 from github_weekly.infrastructure.database.connection import Database
 
@@ -67,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
         worker: asyncio.Task[None] | None = None
+        database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
             app.state.secrets = SecretStore(root)
@@ -83,9 +84,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception as exc:
                 app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
                 logger.error("database.startup_failed", module="system", message="数据库启动检查失败", error_type=type(exc).__name__)
-            if app.state.database is not None and not app.state.runtime.maintenance_reason:
+            if database is not None and not app.state.runtime.maintenance_reason:
                 try:
-                    async with app.state.database.transaction(immediate=True) as session:
+                    async with database.transaction(immediate=True) as session:
                         await periods.schedule(session, app.state.clock(), "startup")
                 except Exception as exc:
                     app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
@@ -93,7 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  message="采集启动恢复失败", error_type=type(exc).__name__)
                 else:
                     app.state.runtime.ready = True
-                    worker = asyncio.create_task(collection_loop(app, app.state.database))
+                    worker = asyncio.create_task(collection_loop(app, database))
             yield
         finally:
             app.state.runtime.ready = False
@@ -102,8 +103,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.gather(worker, return_exceptions=True)
             logger.info("system.stopped", module="system", message="基础服务停止")
             try:
-                if getattr(app.state, "database", None) is not None:
-                    await app.state.database.close()
+                if database is not None:
+                    await database.close()
+                app.state.database = None
             finally:
                 lock.close()
 
