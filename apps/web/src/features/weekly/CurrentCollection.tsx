@@ -28,7 +28,7 @@ export function CurrentCollection({ overview, management }: { overview: Overview
   function handleSubmit() {
     // 网络错误可能发生在受理后，重试同一操作必须复用幂等键。
     const previous = run.variables;
-    const reuse = run.isError && previous?.replace_running_task_id === confirmId;
+    const reuse = run.isError && previous !== undefined && previous.replace_running_task_id === confirmId;
     run.mutate(reuse ? previous : {
       idempotency_key: crypto.randomUUID(),
       replace_running_task_id: confirmId,

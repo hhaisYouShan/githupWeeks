@@ -2,7 +2,19 @@
 
 from fastapi import APIRouter
 
-from . import system, weekly, search, favorite, repository, collection, task, settings, chat, backup, events
+from . import (
+    backup,
+    chat,
+    collection,
+    events,
+    favorite,
+    repository,
+    search,
+    settings,
+    system,
+    task,
+    weekly,
+)
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(system.router)

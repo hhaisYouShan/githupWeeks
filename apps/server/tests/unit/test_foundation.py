@@ -1,6 +1,7 @@
 """基础设施测试，不依赖外部模型或 GitHub。"""
+
+from datetime import UTC, date, datetime
 from pathlib import Path
-from datetime import UTC, datetime, date
 
 import pytest
 from fastapi.testclient import TestClient

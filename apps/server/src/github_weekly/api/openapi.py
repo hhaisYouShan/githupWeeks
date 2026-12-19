@@ -1,8 +1,10 @@
 """扩展 OpenAPI：SSE 事件数据模型与错误码目录。"""
+
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
-from .schemas import EventData
+
 from .error_codes import ERROR_CODES
+from .schemas import EventData
 
 
 def install_openapi(app: FastAPI) -> None:
@@ -16,8 +18,11 @@ def install_openapi(app: FastAPI) -> None:
             components.setdefault(name, definition)
         components["EventData"] = event
         for path in ("/api/v1/events", "/api/v1/generations/{generation_id}/events"):
-            result["paths"][path]["get"]["x-sse-data-schema"] = {"$ref": "#/components/schemas/EventData"}
+            result["paths"][path]["get"]["x-sse-data-schema"] = {
+                "$ref": "#/components/schemas/EventData"
+            }
         result["x-error-codes"] = ERROR_CODES
         app.openapi_schema = result
         return result
+
     app.openapi = schema

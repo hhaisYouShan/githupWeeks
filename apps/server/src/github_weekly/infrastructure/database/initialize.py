@@ -1,4 +1,5 @@
 """首次初始化及启动检查；不启动采集，不自动升级已有未知版本数据库。"""
+
 import asyncio
 import json
 from collections.abc import Callable
@@ -27,10 +28,25 @@ def migrate_new(path: Path) -> None:
 async def seed(database: Database, now: datetime) -> tuple[UUID, str | None]:
     """同一事务初始化首周期、系统状态与默认设置；重启不重置预算。"""
     async with database.transaction(immediate=True) as session:
-        state = (await session.execute(text("SELECT data_epoch, maintenance_mode, maintenance_reason FROM system_state WHERE id=1"))).mappings().first()
+        state = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT data_epoch, maintenance_mode, maintenance_reason "
+                        "FROM system_state WHERE id=1"
+                    )
+                )
+            )
+            .mappings()
+            .first()
+        )
         if state is not None:
-            return UUID(state["data_epoch"]), (state["maintenance_reason"] or "PERSISTED_MAINTENANCE") if state["maintenance_mode"] else None
-        existing = (await session.execute(text("SELECT count(*) FROM collection_periods"))).scalar_one()
+            return UUID(state["data_epoch"]), (
+                state["maintenance_reason"] or "PERSISTED_MAINTENANCE"
+            ) if state["maintenance_mode"] else None
+        existing = (
+            await session.execute(text("SELECT count(*) FROM collection_periods"))
+        ).scalar_one()
         if existing:
             raise RuntimeError("Missing system state for existing periods")
         stamp = int(now.timestamp() * 1000)
@@ -38,19 +54,34 @@ async def seed(database: Database, now: datetime) -> tuple[UUID, str | None]:
         session.add(period)
         await session.flush()
         period_id, epoch = period.id, new_id()
-        await session.execute(text("""
+        await session.execute(
+            text("""
             INSERT INTO system_state (id,initialized_at,first_period_id,data_epoch,updated_at)
             VALUES (1,:stamp,:period,:epoch,:stamp)
-        """), {"stamp":stamp,"period":period_id,"epoch":str(epoch)})
-        for key, value in {"theme":"system","sidebar_width":None,"ai_panel_width":None,
-                           "default_chat_model_id":None,"introduction_model_id":None,
-                           "github_settings":{}}.items():
-            await session.execute(text("INSERT INTO app_settings (key,value_json,updated_at) VALUES (:key,:value,:stamp)"),
-                                  {"key":key,"value":json.dumps(value),"stamp":stamp})
+        """),
+            {"stamp": stamp, "period": period_id, "epoch": str(epoch)},
+        )
+        for key, value in {
+            "theme": "system",
+            "sidebar_width": None,
+            "ai_panel_width": None,
+            "default_chat_model_id": None,
+            "introduction_model_id": None,
+            "github_settings": {},
+        }.items():
+            await session.execute(
+                text(
+                    "INSERT INTO app_settings (key,value_json,updated_at) VALUES "
+                    "(:key,:value,:stamp)"
+                ),
+                {"key": key, "value": json.dumps(value), "stamp": stamp},
+            )
         return epoch, None
 
 
-async def initialize_database(path: Path, *, clock: Callable[[], int] = utc_ms) -> tuple[Database, UUID, str | None]:
+async def initialize_database(
+    path: Path, *, clock: Callable[[], int] = utc_ms
+) -> tuple[Database, UUID, str | None]:
     """首次初始化或打开已验证的现有数据库。"""
     if not path.exists():
         await asyncio.to_thread(migrate_new, path)
@@ -67,5 +98,11 @@ async def initialize_database(path: Path, *, clock: Callable[[], int] = utc_ms) 
 async def persist_maintenance(database: Database, reason: str | None) -> None:
     """持久化维护状态，同时暂停调度。"""
     async with database.transaction(immediate=True) as session:
-        await session.execute(text("UPDATE system_state SET maintenance_mode=:mode, maintenance_reason=:reason, scheduler_paused=:mode, updated_at=:now WHERE id=1"),
-                              {"mode":int(reason is not None),"reason":reason,"now":utc_ms()})
+        await session.execute(
+            text(
+                "UPDATE system_state SET maintenance_mode=:mode, "
+                "maintenance_reason=:reason, scheduler_paused=:mode, "
+                "updated_at=:now WHERE id=1"
+            ),
+            {"mode": int(reason is not None), "reason": reason, "now": utc_ms()},
+        )

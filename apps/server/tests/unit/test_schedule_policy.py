@@ -6,7 +6,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from github_weekly.modules.scheduler.policy import (
-    finalize, in_window, monday_of, new_period, retry_time, scheduled_at,
+    finalize,
+    in_window,
+    monday_of,
+    new_period,
+    retry_time,
+    scheduled_at,
 )
 
 

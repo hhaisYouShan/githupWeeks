@@ -1,4 +1,5 @@
 """AI provider transport; credentials are supplied by the caller, never persisted here."""
+
 import asyncio
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
@@ -56,9 +57,15 @@ class HTTPProvider:
 
     def _payload(self, messages: Sequence[ChatMessage], stream: bool) -> dict[str, object]:
         result: dict[str, object] = {
-            "model": self.config.model_name, "messages": list(messages), "stream": stream,
+            "model": self.config.model_name,
+            "messages": list(messages),
+            "stream": stream,
         }
-        allowed = {"temperature", "top_p", "num_ctx", "num_predict"} if self.config.provider == "ollama" else {"temperature", "top_p", "max_tokens"}
+        allowed = (
+            {"temperature", "top_p", "num_ctx", "num_predict"}
+            if self.config.provider == "ollama"
+            else {"temperature", "top_p", "max_tokens"}
+        )
         options = {k: v for k, v in self.config.parameters.items() if k in allowed}
         if self.config.provider == "ollama":
             result["options"] = options
@@ -82,8 +89,11 @@ class HTTPProvider:
                 response = await client.post(self._url(), json=self._payload(messages, False))
                 self._check(response)
                 data = response.json()
-                result = (data["message"]["content"] if self.config.provider == "ollama"
-                          else data["choices"][0]["message"]["content"])
+                result = (
+                    data["message"]["content"]
+                    if self.config.provider == "ollama"
+                    else data["choices"][0]["message"]["content"]
+                )
                 if not isinstance(result, str):
                     raise ValueError()
                 return result
@@ -97,7 +107,9 @@ class HTTPProvider:
 
         try:
             async with asyncio.timeout(self.config.timeout), self._client() as client:
-                async with client.stream("POST", self._url(), json=self._payload(messages, True)) as response:
+                async with client.stream(
+                    "POST", self._url(), json=self._payload(messages, True)
+                ) as response:
                     self._check(response)
                     async for line in response.aiter_lines():
                         if not line:

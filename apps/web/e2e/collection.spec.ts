@@ -1,0 +1,61 @@
+import { expect, test } from '@playwright/test';
+test('采集完成后刷新当前榜单，历史榜单不显示采集面板', async ({ page }) => {
+  let stage: 'empty' | 'running' | 'ready' = 'empty';
+  let weeklyCalls = 0;
+  let postedKey = '';
+  const period = () => ({
+    id: 'period-1', period_key: '2026-12-14', period_start_date: '2026-12-14',
+    status: stage === 'ready' ? 'succeeded' : 'pending',
+    snapshot_id: stage === 'ready' ? 'snapshot-1' : null, next_retry_at: null,
+  });
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/\/$/, '');
+    const wrap = (data: unknown) => ({ data, data_epoch: null });
+    if (path.endsWith('/system/status')) return route.fulfill({ json: wrap({ data_epoch: null, ready: true, maintenance_mode: false, maintenance_reason: null, active_restore_id: null, missing_credentials: [] }) });
+    if (path.endsWith('/collection/run')) {
+      postedKey = route.request().postDataJSON().idempotency_key;
+      stage = 'running';
+      return route.fulfill({ json: wrap({ task_id: 'task-1' }) });
+    }
+    if (path.endsWith('/collection/overview')) {
+      return route.fulfill({ json: wrap({
+        current_period: period(), next_scheduled_at: null, last_collection: null,
+        active_collection: stage === 'running' ? { id: 'task-1', period_id: 'period-1', status: 'running' } : null,
+        manual_collection: { allowed: true, confirmation_required: false, message: null },
+      }) });
+    }
+    if (path.endsWith('/periods')) return route.fulfill({ json: wrap({ periods: [] }) });
+    if (path.endsWith('/weekly')) {
+      weeklyCalls++;
+      const ready = stage === 'ready';
+      return route.fulfill({ json: wrap({
+        display_period: period(), snapshot: ready ? { project_count: 1 } : null,
+        items: ready ? [{ id: 'repo-1', owner: 'demo', name: 'demo-project',
+          description: 'fixture', introduction: { content: null }, language: 'TypeScript',
+          appearance_status: 'first', metrics: { rank: 1, stars_total: 42, stars_period: 5 },
+          availability: 'available', favorite: false }] : [],
+        languages: ready ? ['TypeScript'] : [], counts: { all: ready ? 1 : 0, first: ready ? 1 : 0, continuous: 0, again: 0 },
+        previous_date: null, next_date: null,
+      }) });
+    }
+    if (path.endsWith('/repositories/resolve')) { expect(new URL(route.request().url()).searchParams.get('period_date')).toBe('2026-12-14'); return route.fulfill({ json: wrap({ repository: { id: 'repo-1', full_name: 'demo/demo-project', description: 'fixture', language: 'TypeScript', metrics: { stars_total: 42, forks_total: 0 }, favorite: false, introduction: { content: null } }, chat_gate: { allowed: false, message: '不可用' } }) }); }
+    if (path.endsWith('/history')) return route.fulfill({ json: wrap({ points: [] }) });
+    if (path.endsWith('/readme')) return route.fulfill({ json: wrap({ fetch_status: 'missing', markdown: null }) });
+    return route.fulfill({ status: 404, json: { error: { message: 'Unexpected API request: ' + path } } });
+  });
+  await page.goto('/');
+  await expect(page.getByText('暂无项目')).toBeVisible();
+  const panel = page.getByRole('region', { name: '当前采集状态' });
+  await panel.getByRole('button', { name: '手动采集' }).click();
+  await expect(panel).toContainText('采集中');
+  expect(postedKey).toBeTruthy();
+  const before = weeklyCalls;
+  stage = 'ready';
+  await expect(page.getByText('demo-project', { exact: true })).toBeVisible({ timeout: 15000 });
+  expect(weeklyCalls).toBeGreaterThan(before);
+  await page.goto('/weekly/2026-12-14');
+  await expect(page.getByRole('region', { name: '当前采集状态' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'demo-project' }).click();
+  await expect(page).toHaveURL(/\/project\/demo\/demo-project\?period_date=2026-12-14/);
+  await expect(page.getByRole('heading', { name: 'demo/demo-project' })).toBeVisible();
+});

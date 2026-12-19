@@ -1,6 +1,7 @@
 """本地密钥隔离：系统 keyring，不将凭据写入 SQLite 或备份。"""
-from pathlib import Path
+
 from hashlib import sha256
+from pathlib import Path
 from uuid import UUID
 
 import keyring

@@ -58,10 +58,12 @@ async def _snapshot(session: AsyncSession, week: int, names: str, ids: dict[str,
     for sql in (
         """INSERT INTO tasks (id, task_type, status, trigger_type, period_id, idempotency_key,
                payload_json, available_at, created_at, updated_at)
-           VALUES (:id,'collection','succeeded','scheduled',:period,:id,'{}',:stamp,:stamp,:stamp)""",
+           VALUES (:id,
+           'collection','succeeded','scheduled',:period,:id,'{}',:stamp,:stamp,:stamp)""",
         """INSERT INTO task_attempts (id, task_id, attempt_no, status, budget_kind, started_at)
            VALUES (:id,:id,1,'succeeded','none',:stamp)""",
-        """INSERT INTO collection_raw_data (id, attempt_id, source_url, http_status, content_encoding,
+        """INSERT INTO collection_raw_data (id, 
+        attempt_id, source_url, http_status, content_encoding,
                response_body, content_hash, content_size, fetched_at, created_at)
            VALUES (:id,:id,'https://github.com/trending',200,'identity',X'00','test',1,:stamp,:stamp)""",
         """INSERT INTO weekly_snapshots (id, period_id, task_id, raw_data_id, source_url,
@@ -290,7 +292,11 @@ async def test_collection_snapshot_atomicity(tmp_path: Path) -> None:
     from hashlib import sha256
 
     from github_weekly.infrastructure.database.models import (
-        CollectionPeriods, CollectionRawData, TaskAttempts, Tasks, WeeklySnapshots,
+        CollectionPeriods,
+        CollectionRawData,
+        TaskAttempts,
+        Tasks,
+        WeeklySnapshots,
     )
     from github_weekly.infrastructure.github.trending import TrendingResponse
     from github_weekly.modules.collection.parser import ParsedTrending, TrendingItem
@@ -311,12 +317,21 @@ async def test_collection_snapshot_atomicity(tmp_path: Path) -> None:
             assert claimed is not None
         body = b"transaction fixture"
         response = TrendingResponse(
-            body=body, fetched_at=now, content_type="text/html",
-            content_hash=sha256(body).hexdigest(), status=200,
+            body=body,
+            fetched_at=now,
+            content_type="text/html",
+            content_hash=sha256(body).hexdigest(),
+            status=200,
         )
         item = TrendingItem(
-            rank=1, full_name="example/project", url="https://github.com/example/project",
-            description=None, language=None, stars_total=10, forks_total=1, stars_period=2,
+            rank=1,
+            full_name="example/project",
+            url="https://github.com/example/project",
+            description=None,
+            language=None,
+            stars_total=10,
+            forks_total=1,
+            stars_period=2,
         )
         result = ValidatedCollection(
             response=response, parsed=ParsedTrending(raw_count=1, parsed_count=1, items=(item,))
@@ -335,8 +350,12 @@ async def test_collection_snapshot_atomicity(tmp_path: Path) -> None:
             assert attempt.committed_at is None
             assert period is not None and period.status == "pending"
             assert await session.get(CollectionRawData, raw_id) is not None
-            assert (await session.execute(text("SELECT COUNT(*) FROM weekly_snapshots"))).scalar_one() == 0
-            assert (await session.execute(text("SELECT COUNT(*) FROM weekly_snapshot_items"))).scalar_one() == 0
+            assert (
+                await session.execute(text("SELECT COUNT(*) FROM weekly_snapshots"))
+            ).scalar_one() == 0
+            assert (
+                await session.execute(text("SELECT COUNT(*) FROM weekly_snapshot_items"))
+            ).scalar_one() == 0
             assert (await session.execute(text("SELECT COUNT(*) FROM tasks"))).scalar_one() == 1
             assert await commit_collection(session, claimed, result, raw_id, now + 2)
         async with db.transaction() as session:
@@ -347,10 +366,186 @@ async def test_collection_snapshot_atomicity(tmp_path: Path) -> None:
             assert period is not None and period.status == "success_normal"
             assert attempt is not None and attempt.status == "succeeded"
             assert attempt.committed_at == now + 2
-            snapshot = (await session.scalars(
-                select(WeeklySnapshots)
-            )).one()
+            snapshot = (await session.scalars(select(WeeklySnapshots))).one()
             assert snapshot.raw_data_id == raw_id
             assert snapshot.task_id == claimed.task_id
     finally:
         await db.close()
+
+
+async def test_manual_collection_updates_weekly(
+    api: tuple[Database, AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from github_weekly.infrastructure.github import trending
+    from github_weekly.modules import task
+    from github_weekly.modules.collection import service
+    from github_weekly.modules.task import queue
+
+    html = b'<article class="Box-row"><h2><a href="/Org/Repo">Repo</a></h2></article>'
+
+    async def request_once(_client: httpx.AsyncClient) -> trending.TrendingResponse:
+        transport = httpx.MockTransport(
+            lambda _: httpx.Response(200, headers={"Content-Type": "text/html"}, content=html)
+        )
+        async with httpx.AsyncClient(transport=transport) as fake:
+            return await trending.fetch_trending(fake)
+
+    monkeypatch.setattr(service, "fetch_trending", request_once)
+    monkeypatch.setattr(service, "utc_ms", lambda: NOW + 1)
+    monkeypatch.setattr(trending, "utc_ms", lambda: NOW + 1)
+    monkeypatch.setattr(task, "utc_ms", lambda: NOW + 2)
+    db, client = api
+    async with db.transaction() as session:
+        session.add(new_period(CURRENT, NOW))
+    before = await _weekly(client)
+    assert before.snapshot is None and before.items == []
+    response = await client.post("/api/v1/collection/run", json={"idempotency_key": str(new_id())})
+    assert response.status_code == 202, response.text
+    async with db.transaction(immediate=True) as session:
+        claim = await queue.claim(session, NOW)
+    assert claim is not None and claim.task_id == response.json()["data"]["task_id"]
+    await task.execute_collection(db, claim)
+    after = await _weekly(client)
+    assert after.snapshot is not None
+    assert [item.name for item in after.items] == ["Repo"]
+    result = await client.get(f"/api/v1/tasks/{claim.task_id}")
+    assert result.status_code == 200 and result.json()["data"]["task"]["status"] == "succeeded"
+    detail = await client.get(
+        "/api/v1/repositories/resolve", params={"owner": "Org", "name": "Repo"}
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"]["repository"]["id"] == str(after.items[0].id)
+
+
+async def test_identity_confirmation_and_conflict(api):
+    from sqlalchemy import select
+
+    from github_weekly.infrastructure.database.models import Repositories, RepositoryNames
+    from github_weekly.modules.repository.identity import IdentityConflict, confirm_identity
+
+    db, _ = api
+    async with db.transaction(immediate=True) as session:
+        repo_id = str(new_id())
+        session.add(
+            Repositories(
+                id=repo_id,
+                current_full_name="Org/Old",
+                current_owner="Org",
+                current_name="Old",
+                current_url="https://github.com/Org/Old",
+                identity_status="provisional",
+                availability_status="unknown",
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+        session.add(
+            RepositoryNames(
+                id=str(new_id()),
+                repository_id=repo_id,
+                full_name="Org/Old",
+                normalized_name="org/old",
+                owner="Org",
+                name="Old",
+                first_seen_at=NOW,
+                last_seen_at=NOW,
+            )
+        )
+        await session.flush()
+        result = await confirm_identity(
+            session, repo_id, 123, "New/Repo", "https://github.com/New/Repo", NOW + 1
+        )
+        assert result == repo_id
+        repo = await session.get(Repositories, repo_id)
+        assert repo is not None
+        assert repo.github_repository_id == 123
+        assert repo.identity_status == "confirmed"
+        assert repo.current_full_name == "New/Repo"
+        names = (
+            await session.scalars(
+                select(RepositoryNames.full_name).where(RepositoryNames.repository_id == repo_id)
+            )
+        ).all()
+        assert set(names) == {"Org/Old", "New/Repo"}
+        with pytest.raises(IdentityConflict):
+            await confirm_identity(
+                session, repo_id, 456, "New/Repo", "https://github.com/New/Repo", NOW + 2
+            )
+        assert repo.github_repository_id == 123
+
+        reused_id = str(new_id())
+        session.add(
+            Repositories(
+                id=reused_id,
+                current_full_name="New/Repo",
+                current_owner="New",
+                current_name="Repo",
+                current_url="https://github.com/New/Repo",
+                identity_status="provisional",
+                availability_status="unknown",
+                created_at=NOW + 3,
+                updated_at=NOW + 3,
+            )
+        )
+        await session.flush()
+        result = await confirm_identity(
+            session, reused_id, 456, "New/Repo", "https://github.com/New/Repo", NOW + 4
+        )
+        assert result == reused_id
+        assert repo.github_repository_id == 123
+        reused = await session.get(Repositories, reused_id)
+        assert reused is not None and reused.github_repository_id == 456
+
+
+async def test_identity_merge_preserves_history_and_user_data(api):
+    from github_weekly.infrastructure.database.models import (
+        ChatSessions, Favorites, Repositories, RepositoryRedirects, WeeklySnapshotItems,
+    )
+    from github_weekly.modules.repository.identity import confirm_identity
+
+    db, client = api
+    ids = {name: str(new_id()) for name in "ab"}
+    chat_id = str(new_id())
+    async with db.transaction(immediate=True) as session:
+        for name in "ab":
+            session.add(Repositories(
+                id=ids[name], current_full_name=f"org/{name}", current_owner="org",
+                current_name=name, current_url=f"https://github.com/org/{name}",
+                identity_status="provisional", availability_status="unknown",
+                created_at=NOW, updated_at=NOW,
+            ))
+        await session.flush()
+        task_id = await _snapshot(session, 5, "ab", ids)
+        await confirm_identity(session, ids["b"], 123, "org/b", "https://github.com/org/b", NOW)
+        session.add_all([
+            Favorites(repository_id=ids["a"], created_at=10),
+            Favorites(repository_id=ids["b"], created_at=20),
+            ChatSessions(id=chat_id, repository_id=ids["a"], created_at=10, updated_at=10),
+        ])
+        await session.flush()
+        result = await confirm_identity(
+            session, ids["a"], 123, "org/b", "https://github.com/org/b", NOW + 1,
+            task_id=task_id,
+        )
+        assert result == ids["b"]
+        source = await session.get(Repositories, ids["a"])
+        redirect = await session.get(RepositoryRedirects, ids["a"])
+        assert source is not None and source.identity_status == "merged"
+        assert redirect is not None and redirect.target_repository_id == ids["b"]
+        assert redirect.task_id == task_id
+        favorite = await session.get(Favorites, ids["b"])
+        assert favorite is not None and favorite.created_at == 10
+        assert await session.get(Favorites, ids["a"]) is None
+        chat = await session.get(ChatSessions, chat_id)
+        assert chat is not None and chat.repository_id == ids["b"]
+        original = (await session.scalars(select(WeeklySnapshotItems).where(
+            WeeklySnapshotItems.repository_id == ids["a"]
+        ))).all()
+        assert len(original) == 1 and original[0].original_rank == 1
+
+    weekly = await _weekly(client, period_date=str(FIRST + 5 * WEEK))
+    assert len(weekly.items) == 1
+    assert str(weekly.items[0].id) == ids["b"]
+    assert weekly.items[0].rank == 1

@@ -1,4 +1,5 @@
 """进程级维护门禁及运行目录。业务就绪由后续数据库初始化显式开启。"""
+
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -20,5 +21,13 @@ class Runtime:
 
 
 def prepare_directories(root: Path) -> None:
-    for name in ("database", "backups/auto", "backups/manual", "recovery", "secrets", "logs", "runtime"):
+    for name in (
+        "database",
+        "backups/auto",
+        "backups/manual",
+        "recovery",
+        "secrets",
+        "logs",
+        "runtime",
+    ):
         (root / name).mkdir(parents=True, exist_ok=True, mode=0o700)

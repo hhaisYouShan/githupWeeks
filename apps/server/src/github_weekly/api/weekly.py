@@ -11,6 +11,7 @@ from github_weekly.modules.snapshot import queries
 from .errors import APIError
 from .schemas import Archive, Envelope, ErrorResponse, Weekly
 
+
 def _ready_database(request: Request) -> Database:
     """未启动或未完成恢复时，不访问未初始化的数据库。"""
     database = getattr(request.app.state, "database", None)

@@ -3,16 +3,33 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Generic, Literal, TypeVar
+from typing import Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, SecretStr
 
 PeriodStatus = Literal["pending", "success_normal", "success_delayed", "missed", "exempt"]
 IntroStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "interrupted"]
-FetchStatus = Literal["pending", "running", "succeeded", "failed", "inaccessible", "not_found", "rate_limited", "interrupted"]
+FetchStatus = Literal[
+    "pending",
+    "running",
+    "succeeded",
+    "failed",
+    "inaccessible",
+    "not_found",
+    "rate_limited",
+    "interrupted",
+]
 TaskStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
-TaskType = Literal["collection", "metadata_refresh", "readme_refresh", "introduction_generate", "chat_generate", "backup", "restore"]
+TaskType = Literal[
+    "collection",
+    "metadata_refresh",
+    "readme_refresh",
+    "introduction_generate",
+    "chat_generate",
+    "backup",
+    "restore",
+]
 Provider = Literal["deepseek", "ollama", "openai_compatible"]
 MessageStatus = Literal["pending", "streaming", "succeeded", "failed", "stopped", "interrupted"]
 GenerationStatus = Literal["queued", "running", "succeeded", "failed", "stopped", "interrupted"]
@@ -26,12 +43,12 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Envelope(Contract, Generic[T]):
+class Envelope[T](Contract):
     data: T
     data_epoch: UUID | None
 
 
-class Page(Contract, Generic[T]):
+class Page[T](Contract):
     items: list[T]
     total: int
     page: int
@@ -39,7 +56,7 @@ class Page(Contract, Generic[T]):
     total_pages: int
 
 
-class CursorPage(Contract, Generic[T]):
+class CursorPage[T](Contract):
     items: list[T]
     next_cursor: int | None
     has_more: bool
@@ -81,7 +98,7 @@ class Snapshot(Contract):
     period_id: UUID
     captured_at: int
     committed_at: int
-    collection_type: Literal['normal','delayed']
+    collection_type: Literal["normal", "delayed"]
     project_count: int
 
 
@@ -119,7 +136,7 @@ class Repository(Contract):
     description: str | None
     language: str | None
     license: str | None
-    availability: Literal['unknown','available','inaccessible','deleted']
+    availability: Literal["unknown", "available", "inaccessible", "deleted"]
     metadata_updated_at: int | None
     introduction: Introduction
     metrics: Metrics
@@ -127,7 +144,7 @@ class Repository(Contract):
     favorited_at: int | None
     appearance_count: int
     consecutive_count: int
-    appearance_status: Literal['first','continuous','again'] | None
+    appearance_status: Literal["first", "continuous", "again"] | None
     last_seen_date: date | None
 
 
@@ -181,7 +198,7 @@ class HistoryPoint(Contract):
 
     period: Period
     metrics: Metrics | None
-    appearance_status: Literal['first','continuous','again'] | None
+    appearance_status: Literal["first", "continuous", "again"] | None
 
 
 class History(Contract):
@@ -285,7 +302,7 @@ class TaskAttempt(Contract):
     id: UUID
     attempt_no: int
     status: TaskStatus
-    budget_kind: Literal['none','initial','retry']
+    budget_kind: Literal["none", "initial", "retry"]
     started_at: int
     fetched_at: int | None
     committed_at: int | None
@@ -304,7 +321,7 @@ class TaskDetail(Contract):
     raw_item_count: int | None
     parsed_item_count: int | None
     unique_item_count: int | None
-    validation_status: Literal['pending','passed','failed']
+    validation_status: Literal["pending", "passed", "failed"]
     recovery_message: str | None
 
 
@@ -317,7 +334,7 @@ class TaskEvent(Contract):
     level: str
     message: str
     created_at: int
-    details: dict[str,JsonValue]
+    details: dict[str, JsonValue]
 
 
 class RawData(Contract):
@@ -373,14 +390,14 @@ class ManualCollection(Contract):
     """ManualCollection 接口数据结构。"""
 
     idempotency_key: UUID
-    replace_running_task_id: UUID | None=None
+    replace_running_task_id: UUID | None = None
 
 
 class RetryRequest(Contract):
     """RetryRequest 接口数据结构。"""
 
     idempotency_key: UUID
-    replace_running_task_id: UUID | None=None
+    replace_running_task_id: UUID | None = None
 
 
 class OperationRequest(Contract):
@@ -393,7 +410,7 @@ class BatchRetry(Contract):
     """BatchRetry 接口数据结构。"""
 
     idempotency_key: UUID
-    task_ids: list[UUID] | None=None
+    task_ids: list[UUID] | None = None
 
 
 class SystemStatus(Contract):
@@ -410,7 +427,7 @@ class SystemStatus(Contract):
 class GeneralSettings(Contract):
     """GeneralSettings 接口数据结构。"""
 
-    theme: Literal['light','dark','system']
+    theme: Literal["light", "dark", "system"]
     sidebar_width: int | None
     ai_panel_width: int | None
     revision: int
@@ -419,9 +436,9 @@ class GeneralSettings(Contract):
 class GeneralUpdate(Contract):
     """GeneralUpdate 接口数据结构。"""
 
-    theme: Literal['light','dark','system']
-    sidebar_width: int | None=None
-    ai_panel_width: int | None=None
+    theme: Literal["light", "dark", "system"]
+    sidebar_width: int | None = None
+    ai_panel_width: int | None = None
     revision: int
 
 
@@ -437,15 +454,15 @@ class GithubUpdate(Contract):
     """GithubUpdate 接口数据结构。"""
 
     revision: int
-    token_action: Literal['keep','replace','clear']
-    token: SecretStr | None=None
+    token_action: Literal["keep", "replace", "clear"]
+    token: SecretStr | None = None
 
 
 class GithubTest(Contract):
     """GithubTest 接口数据结构。"""
 
-    token: SecretStr | None=None
-    use_saved_token: bool=False
+    token: SecretStr | None = None
+    use_saved_token: bool = False
     draft_id: UUID
 
 
@@ -464,11 +481,11 @@ class ConnectionResult(Contract):
 class CollectionSettings(Contract):
     """CollectionSettings 接口数据结构。"""
 
-    timezone: Literal['Asia/Shanghai']
-    scheduled_weekday: Literal['Monday']
-    scheduled_time: Literal['09:00']
-    deadline_weekday: Literal['Saturday']
-    deadline_time: Literal['00:00']
+    timezone: Literal["Asia/Shanghai"]
+    scheduled_weekday: Literal["Monday"]
+    scheduled_time: Literal["09:00"]
+    deadline_weekday: Literal["Saturday"]
+    deadline_time: Literal["00:00"]
     retry_minutes: list[int]
     next_scheduled_at: int | None
 
@@ -484,9 +501,9 @@ class ModelConfig(Contract):
     enabled: bool
     key_configured: bool
     key_mask: str | None
-    parameters: dict[str,JsonValue]
+    parameters: dict[str, JsonValue]
     revision: int
-    connection_status: Literal['untested','succeeded','failed']
+    connection_status: Literal["untested", "succeeded", "failed"]
     tested_at: int | None
     in_use: bool
 
@@ -498,10 +515,10 @@ class ModelDraft(Contract):
     provider: Provider
     base_url: HttpUrl
     model_name: str
-    enabled: bool=True
-    parameters: dict[str,JsonValue]=Field(default_factory=dict)
-    key_action: Literal['keep','replace','clear']='keep'
-    api_key: SecretStr | None=None
+    enabled: bool = True
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+    key_action: Literal["keep", "replace", "clear"] = "keep"
+    api_key: SecretStr | None = None
 
 
 class ModelUpdate(Contract):
@@ -515,7 +532,7 @@ class ModelTest(Contract):
     """ModelTest 接口数据结构。"""
 
     draft_id: UUID
-    model_id: UUID | None=None
+    model_id: UUID | None = None
     draft: ModelDraft
 
 
@@ -531,8 +548,8 @@ class ModelDelete(Contract):
     """ModelDelete 接口数据结构。"""
 
     revision: int
-    replacement_default_id: UUID | None=None
-    replacement_introduction_id: UUID | None=None
+    replacement_default_id: UUID | None = None
+    replacement_introduction_id: UUID | None = None
 
 
 class Session(Contract):
@@ -553,7 +570,7 @@ class Session(Contract):
 class SessionCreate(Contract):
     """SessionCreate 接口数据结构。"""
 
-    model_id: UUID | None=None
+    model_id: UUID | None = None
 
 
 class SessionModel(Contract):
@@ -568,7 +585,7 @@ class Message(Contract):
     id: UUID
     session_id: UUID
     sequence_no: int
-    role: Literal['user','assistant']
+    role: Literal["user", "assistant"]
     content: str
     status: MessageStatus
     reply_to_message_id: UUID | None
@@ -582,7 +599,9 @@ class Message(Contract):
 class ContextSource(Contract):
     """ContextSource 接口数据结构。"""
 
-    source_type: Literal['repository','readme','description','introduction','message','system_prompt']
+    source_type: Literal[
+        "repository", "readme", "description", "introduction", "message", "system_prompt"
+    ]
     source_identifier: str
     source_version: str | None
     content_hash: str | None
@@ -594,7 +613,7 @@ class ContextSource(Contract):
 class SendMessage(Contract):
     """SendMessage 接口数据结构。"""
 
-    content: str=Field(min_length=1)
+    content: str = Field(min_length=1)
     idempotency_key: UUID
 
 
@@ -606,7 +625,7 @@ class Generation(Contract):
     session_id: UUID
     user_message_id: UUID
     assistant_message_id: UUID
-    generation_type: Literal['initial','regenerate']
+    generation_type: Literal["initial", "regenerate"]
     status: GenerationStatus
     partial_content: str
     model_name: str
@@ -634,7 +653,7 @@ class Backup(Contract):
 
     id: UUID
     task_id: UUID | None
-    backup_type: Literal['auto','manual']
+    backup_type: Literal["auto", "manual"]
     file_name: str
     file_size: int | None
     checksum: str | None
@@ -673,9 +692,9 @@ class RestoreStatus(Contract):
     """RestoreStatus 接口数据结构。"""
 
     id: UUID
-    status: Literal['running','succeeded','failed','interrupted']
+    status: Literal["running", "succeeded", "failed", "interrupted"]
     phase: str
-    rollback_status: Literal['not_required','pending','succeeded','failed']
+    rollback_status: Literal["not_required", "pending", "succeeded", "failed"]
     error_code: str | None
     data_epoch: UUID | None
 

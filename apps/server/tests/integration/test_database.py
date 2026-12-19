@@ -34,7 +34,7 @@ async def test_schema(migrated):
             assert (await conn.execute(text("PRAGMA foreign_keys"))).scalar() == 1
             assert (await conn.execute(text("PRAGMA journal_mode"))).scalar() == "wal"
             for name, table in Base.metadata.tables.items():
-                columns = await conn.run_sync(lambda c: inspect(c).get_columns(name))
+                columns = await conn.run_sync(lambda c, name=name: inspect(c).get_columns(name))
                 assert {col["name"] for col in columns} == set(table.columns.keys())
     finally:
         await db.close()
@@ -45,13 +45,23 @@ async def test_rollback_and_json(migrated):
     try:
         with pytest.raises(RuntimeError):
             async with db.transaction(immediate=True) as session:
-                await session.execute(text("INSERT INTO app_settings (key,value_json,updated_at) VALUES ('theme','1',0)"))
+                await session.execute(
+                    text(
+                        "INSERT INTO app_settings (key,value_json,updated_at) VALUES "
+                        "('theme','1',0)"
+                    )
+                )
                 raise RuntimeError("rollback")
         async with db.transaction() as session:
             assert (await session.execute(text("SELECT count(*) FROM app_settings"))).scalar() == 0
         with pytest.raises(IntegrityError):
             async with db.transaction() as session:
-                await session.execute(text("INSERT INTO app_settings (key,value_json,updated_at) VALUES ('theme','invalid',0)"))
+                await session.execute(
+                    text(
+                        "INSERT INTO app_settings (key,value_json,updated_at) VALUES "
+                        "('theme','invalid',0)"
+                    )
+                )
     finally:
         await db.close()
 
@@ -68,13 +78,20 @@ async def test_foreign_key(migrated):
 
 async def test_concurrent_unique(migrated):
     db = Database(migrated)
+
     async def insert():
         try:
             async with db.transaction(immediate=True) as session:
-                await session.execute(text("INSERT INTO app_settings (key,value_json,updated_at) VALUES ('theme','1',0)"))
+                await session.execute(
+                    text(
+                        "INSERT INTO app_settings (key,value_json,updated_at) VALUES "
+                        "('theme','1',0)"
+                    )
+                )
             return True
         except IntegrityError:
             return False
+
     try:
         assert sorted(await asyncio.gather(insert(), insert())) == [False, True]
     finally:

@@ -1,4 +1,5 @@
 """统一错误响应，不泄露请求内容、密钥或内部异常。"""
+
 from uuid import UUID
 
 from fastapi import Request
@@ -47,8 +48,7 @@ async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, RequestValidationError):
         raise exc
     fields: list[JsonValue] = [
-        {"location": [str(x) for x in e["loc"]], "type": e["type"]}
-        for e in exc.errors()
+        {"location": [str(x) for x in e["loc"]], "type": e["type"]} for e in exc.errors()
     ]
     return error_response(request, 422, "VALIDATION_ERROR", "请求参数无效", {"fields": fields})
 

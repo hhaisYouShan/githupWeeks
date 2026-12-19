@@ -9,15 +9,14 @@ import structlog
 
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import CollectionRawData, TaskAttempts
-from github_weekly.shared.time import new_id, utc_ms
-
 from github_weekly.infrastructure.github.trending import (
-    TRENDING_URL,
     REQUEST_TIMEOUT_SECONDS,
+    TRENDING_URL,
     TrendingFetchError,
     TrendingResponse,
     fetch_trending,
 )
+from github_weekly.shared.time import new_id, utc_ms
 
 from .parser import ParsedTrending, TrendingValidationError, parse_trending
 
@@ -86,9 +85,7 @@ async def collect_validated(
         return ValidatedCollection(response, parsed)
 
 
-async def archive_response(
-    database: Database, attempt_id: str, response: TrendingResponse
-) -> str:
+async def archive_response(database: Database, attempt_id: str, response: TrendingResponse) -> str:
     """在独立短事务中保存原始响应，解析失败时仍保留证据。
 
     Args:

@@ -73,8 +73,12 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
     except Exception as exc:
         job.cancel()
         await asyncio.gather(job, return_exceptions=True)
-        logger.error("collection.worker_failed", module="collection",
-                     message="采集执行异常", error_type=type(exc).__name__)
+        logger.error(
+            "collection.worker_failed",
+            module="collection",
+            message="采集执行异常",
+            error_type=type(exc).__name__,
+        )
 
     now = utc_ms()
     async with database.transaction(immediate=True) as session:
@@ -88,15 +92,23 @@ async def execute_collection(database: Database, claim: "Claim") -> None:
                 payload = json.loads(task.payload_json)
                 payload["retry_at"] = retry_at
                 task.payload_json = json.dumps(payload)
-            queue.finish(session, task, now, status, "采集未完成", attempt, code,
-                         max(0, now - attempt.started_at))
-            if (status == "failed" and period.status == "pending"
-                    and attempt.budget_kind != "none"):
+            queue.finish(
+                session,
+                task,
+                now,
+                status,
+                "采集未完成",
+                attempt,
+                code,
+                max(0, now - attempt.started_at),
+            )
+            if status == "failed" and period.status == "pending" and attempt.budget_kind != "none":
                 due = policy.retry_time(period, now, retry_at)
                 period.next_retry_at = due
                 if due is not None and not await queue.pending(session, period.id):
-                    await queue.enqueue(session, period, now, "retry",
-                                        parent=task.id, available=due)
+                    await queue.enqueue(
+                        session, period, now, "retry", parent=task.id, available=due
+                    )
     if shutting_down:
         raise asyncio.CancelledError
 

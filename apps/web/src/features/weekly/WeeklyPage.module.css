@@ -1,0 +1,2 @@
+.logo { display: inline-flex; width: 2rem; height: 2rem; align-items: center; justify-content: center; object-fit: cover; vertical-align: middle; border-radius: 50%; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }

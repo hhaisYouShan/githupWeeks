@@ -1,9 +1,11 @@
 """settings 模块接口契约，业务实现后替换明确的 501 占位。"""
 
-from datetime import date
 from uuid import UUID
+
 from fastapi import APIRouter, Request
+
 from github_weekly.modules.settings.model_service import ModelService
+
 from .errors import NotImplementedAPI
 from .schemas import (
     CollectionSettings,
@@ -24,88 +26,193 @@ from .schemas import (
     ModelUpdate,
 )
 
-router = APIRouter(tags=["settings"], responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 429: {"model": ErrorResponse}, 500: {"model": ErrorResponse}, 501: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
+router = APIRouter(
+    tags=["settings"],
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+        501: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
 
 
-@router.get("/settings/general", operation_id="get_general", summary="常规配置", response_model=Envelope[GeneralSettings])
+@router.get(
+    "/settings/general",
+    operation_id="get_general",
+    summary="常规配置",
+    response_model=Envelope[GeneralSettings],
+)
 async def get_general() -> Envelope[GeneralSettings]:
     """常规配置。"""
     raise NotImplementedAPI()
 
 
-@router.put("/settings/general", operation_id="update_general", summary="保存常规配置", response_model=Envelope[GeneralSettings])
+@router.put(
+    "/settings/general",
+    operation_id="update_general",
+    summary="保存常规配置",
+    response_model=Envelope[GeneralSettings],
+)
 async def update_general(body: GeneralUpdate) -> Envelope[GeneralSettings]:
     """保存常规配置。"""
     raise NotImplementedAPI()
 
 
-@router.get("/settings/github", operation_id="get_github", summary="GitHub 掩码配置", response_model=Envelope[GithubSettings])
+@router.get(
+    "/settings/github",
+    operation_id="get_github",
+    summary="GitHub 掩码配置",
+    response_model=Envelope[GithubSettings],
+)
 async def get_github() -> Envelope[GithubSettings]:
     """GitHub 掩码配置。"""
     raise NotImplementedAPI()
 
 
-@router.put("/settings/github", operation_id="update_github", summary="保存或清除 Token", response_model=Envelope[GithubSettings])
+@router.put(
+    "/settings/github",
+    operation_id="update_github",
+    summary="保存或清除 Token",
+    response_model=Envelope[GithubSettings],
+)
 async def update_github(body: GithubUpdate) -> Envelope[GithubSettings]:
     """保存或清除 Token。"""
     raise NotImplementedAPI()
 
 
-@router.post("/settings/github/test", operation_id="test_github", summary="测试草稿不保存", response_model=Envelope[ConnectionResult])
+@router.post(
+    "/settings/github/test",
+    operation_id="test_github",
+    summary="测试草稿不保存",
+    response_model=Envelope[ConnectionResult],
+)
 async def test_github(body: GithubTest) -> Envelope[ConnectionResult]:
     """测试草稿不保存。"""
     raise NotImplementedAPI()
 
 
-@router.get("/settings/collection", operation_id="get_collection_settings", summary="只读采集规则", response_model=Envelope[CollectionSettings])
+@router.get(
+    "/settings/collection",
+    operation_id="get_collection_settings",
+    summary="只读采集规则",
+    response_model=Envelope[CollectionSettings],
+)
 async def get_collection_settings() -> Envelope[CollectionSettings]:
     """只读采集规则。"""
     raise NotImplementedAPI()
 
 
-@router.get("/settings/models", operation_id="list_models", summary="模型列表", response_model=Envelope[list[ModelConfig]])
+@router.get(
+    "/settings/models",
+    operation_id="list_models",
+    summary="模型列表",
+    response_model=Envelope[list[ModelConfig]],
+)
 async def list_models(request: Request) -> Envelope[list[ModelConfig]]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.list_models(), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.list_models(), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
-@router.post("/settings/models", operation_id="create_model", summary="添加模型", response_model=Envelope[ModelConfig], status_code=201)
+@router.post(
+    "/settings/models",
+    operation_id="create_model",
+    summary="添加模型",
+    response_model=Envelope[ModelConfig],
+    status_code=201,
+)
 async def create_model(request: Request, body: ModelDraft) -> Envelope[ModelConfig]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.create_model(body), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.create_model(body), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
-@router.post("/settings/models/test", operation_id="test_model", summary="测试草稿不保存", response_model=Envelope[ConnectionResult])
+@router.post(
+    "/settings/models/test",
+    operation_id="test_model",
+    summary="测试草稿不保存",
+    response_model=Envelope[ConnectionResult],
+)
 async def test_model(request: Request, body: ModelTest) -> Envelope[ConnectionResult]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.test_model(body), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.test_model(body), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
-@router.get("/settings/models/selection", operation_id="get_model_selection", summary="默认及介绍模型", response_model=Envelope[ModelSelection])
+@router.get(
+    "/settings/models/selection",
+    operation_id="get_model_selection",
+    summary="默认及介绍模型",
+    response_model=Envelope[ModelSelection],
+)
 async def get_model_selection(request: Request) -> Envelope[ModelSelection]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.get_selection(), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.get_selection(), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
-@router.put("/settings/models/selection", operation_id="update_model_selection", summary="保存默认及介绍模型", response_model=Envelope[ModelSelection])
-async def update_model_selection(request: Request, body: ModelSelection) -> Envelope[ModelSelection]:
+@router.put(
+    "/settings/models/selection",
+    operation_id="update_model_selection",
+    summary="保存默认及介绍模型",
+    response_model=Envelope[ModelSelection],
+)
+async def update_model_selection(
+    request: Request, body: ModelSelection
+) -> Envelope[ModelSelection]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.update_selection(body), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.update_selection(body), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
-@router.get("/settings/models/{model_id}", operation_id="get_model", summary="模型配置详情", response_model=Envelope[ModelConfig])
+@router.get(
+    "/settings/models/{model_id}",
+    operation_id="get_model",
+    summary="模型配置详情",
+    response_model=Envelope[ModelConfig],
+)
 async def get_model(request: Request, model_id: UUID) -> Envelope[ModelConfig]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.get_model(model_id), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.get_model(model_id), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
-@router.put("/settings/models/{model_id}", operation_id="update_model", summary="修改或清除密钥", response_model=Envelope[ModelConfig])
-async def update_model(request: Request, model_id: UUID, body: ModelUpdate) -> Envelope[ModelConfig]:
+@router.put(
+    "/settings/models/{model_id}",
+    operation_id="update_model",
+    summary="修改或清除密钥",
+    response_model=Envelope[ModelConfig],
+)
+async def update_model(
+    request: Request, model_id: UUID, body: ModelUpdate
+) -> Envelope[ModelConfig]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.update_model(model_id, body), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.update_model(model_id, body),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
-@router.delete("/settings/models/{model_id}", operation_id="delete_model", summary="删除模型并处理默认引用", response_model=Envelope[Deleted])
+@router.delete(
+    "/settings/models/{model_id}",
+    operation_id="delete_model",
+    summary="删除模型并处理默认引用",
+    response_model=Envelope[Deleted],
+)
 async def delete_model(request: Request, model_id: UUID, body: ModelDelete) -> Envelope[Deleted]:
     service = ModelService(request.app.state.database, request.app.state.secrets)
-    return Envelope(data=await service.delete_model(model_id, body), data_epoch=request.app.state.runtime.data_epoch)
+    return Envelope(
+        data=await service.delete_model(model_id, body),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )

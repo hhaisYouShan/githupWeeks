@@ -1,23 +1,36 @@
 """Model read operations and non-persistent connection tests."""
+
 import asyncio
 import json
 import math
-import structlog
 from time import monotonic, time
 from uuid import UUID, uuid4
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.api.errors import APIError
-from github_weekly.api.schemas import ConnectionResult, ModelConfig, ModelSelection, ModelTest, ModelDraft, ModelUpdate, ModelDelete, Deleted
+from github_weekly.api.schemas import (
+    ConnectionResult,
+    Deleted,
+    ModelConfig,
+    ModelDelete,
+    ModelDraft,
+    ModelSelection,
+    ModelTest,
+    ModelUpdate,
+)
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import (
-    AiModelConfigs, AppSettings, ChatGenerations, RepositoryIntroductions,
+    AiModelConfigs,
+    AppSettings,
+    ChatGenerations,
+    RepositoryIntroductions,
 )
 from github_weekly.infrastructure.security.secrets import SecretStore
-from .providers import ProviderConfig, ProviderError, create_provider
 
+from .providers import ProviderConfig, ProviderError, create_provider
 
 logger = structlog.get_logger(__name__)
 
@@ -44,33 +57,51 @@ class ModelService:
 
     @staticmethod
     async def in_use(session: AsyncSession, model_id: str) -> bool:
-        chat = await session.scalar(select(ChatGenerations.id).where(
-            ChatGenerations.model_config_id == model_id,
-            ChatGenerations.status.in_(["queued", "running"]),
-        ).limit(1))
-        intro = await session.scalar(select(RepositoryIntroductions.repository_id).where(
-            RepositoryIntroductions.model_config_id == model_id,
-            RepositoryIntroductions.generation_status == "running",
-        ).limit(1))
+        chat = await session.scalar(
+            select(ChatGenerations.id)
+            .where(
+                ChatGenerations.model_config_id == model_id,
+                ChatGenerations.status.in_(["queued", "running"]),
+            )
+            .limit(1)
+        )
+        intro = await session.scalar(
+            select(RepositoryIntroductions.repository_id)
+            .where(
+                RepositoryIntroductions.model_config_id == model_id,
+                RepositoryIntroductions.generation_status == "running",
+            )
+            .limit(1)
+        )
         return chat is not None or intro is not None
 
     async def _view(self, session: AsyncSession, row: AiModelConfigs) -> ModelConfig:
         key = await self._key(row.secret_ref)
-        return ModelConfig.model_validate({
-            "id": row.id, "name": row.name, "provider": row.provider,
-            "base_url": row.base_url, "model_name": row.model_name,
-            "enabled": bool(row.enabled), "key_configured": bool(key),
-            "key_mask": "********" if key else None,
-            "parameters": json.loads(row.parameters_json), "revision": row.revision,
-            "connection_status": row.connection_status, "tested_at": row.tested_at,
-            "in_use": await self.in_use(session, row.id),
-        })
+        return ModelConfig.model_validate(
+            {
+                "id": row.id,
+                "name": row.name,
+                "provider": row.provider,
+                "base_url": row.base_url,
+                "model_name": row.model_name,
+                "enabled": bool(row.enabled),
+                "key_configured": bool(key),
+                "key_mask": "********" if key else None,
+                "parameters": json.loads(row.parameters_json),
+                "revision": row.revision,
+                "connection_status": row.connection_status,
+                "tested_at": row.tested_at,
+                "in_use": await self.in_use(session, row.id),
+            }
+        )
 
     async def list_models(self) -> list[ModelConfig]:
         async with self.database.transaction() as session:
-            rows = (await session.scalars(select(AiModelConfigs).order_by(
-                AiModelConfigs.created_at, AiModelConfigs.id
-            ))).all()
+            rows = (
+                await session.scalars(
+                    select(AiModelConfigs).order_by(AiModelConfigs.created_at, AiModelConfigs.id)
+                )
+            ).all()
             return [await self._view(session, row) for row in rows]
 
     async def get_model(self, model_id: UUID) -> ModelConfig:
@@ -81,16 +112,25 @@ class ModelService:
         async with self.database.transaction() as session:
             default = await session.get(AppSettings, "default_chat_model_id")
             intro = await session.get(AppSettings, "introduction_model_id")
-            return ModelSelection.model_validate({
-                "default_chat_model_id": json.loads(default.value_json) if default else None,
-                "introduction_model_id": json.loads(intro.value_json) if intro else None,
-                "revision": max(default.revision if default else 0, intro.revision if intro else 0),
-            })
+            return ModelSelection.model_validate(
+                {
+                    "default_chat_model_id": json.loads(default.value_json) if default else None,
+                    "introduction_model_id": json.loads(intro.value_json) if intro else None,
+                    "revision": max(
+                        default.revision if default else 0, intro.revision if intro else 0
+                    ),
+                }
+            )
 
     async def test_model(self, body: ModelTest) -> ConnectionResult:
         draft = body.draft
         self._validate_draft(draft)
-        if draft.base_url.username or draft.base_url.password or draft.base_url.query or draft.base_url.fragment:
+        if (
+            draft.base_url.username
+            or draft.base_url.password
+            or draft.base_url.query
+            or draft.base_url.fragment
+        ):
             raise APIError(422, "VALIDATION_ERROR", "模型地址不得包含凭证、查询参数或片段")
         key = None
         if draft.key_action == "replace":
@@ -100,40 +140,66 @@ class ModelService:
         elif draft.key_action == "keep" and body.model_id is not None:
             async with self.database.transaction() as session:
                 row = await self._find(session, body.model_id)
-                if row.provider != draft.provider or row.base_url.rstrip("/") != str(draft.base_url).rstrip("/"):
+                if row.provider != draft.provider or row.base_url.rstrip("/") != str(
+                    draft.base_url
+                ).rstrip("/"):
                     raise APIError(422, "VALIDATION_ERROR", "修改服务地址或类型时须重新指定密钥")
                 key = await self._key(row.secret_ref)
         start = monotonic()
         error = None
         message = "连接成功"
         try:
-            provider = create_provider(ProviderConfig(
-                provider=draft.provider, base_url=str(draft.base_url),
-                model_name=draft.model_name, api_key=key,
-                timeout=float(str(draft.parameters.get('timeout', 30))),
-                parameters={k: v for k, v in draft.parameters.items() if isinstance(v, (int, float)) and not isinstance(v, bool)},
-            ))
+            provider = create_provider(
+                ProviderConfig(
+                    provider=draft.provider,
+                    base_url=str(draft.base_url),
+                    model_name=draft.model_name,
+                    api_key=key,
+                    timeout=float(str(draft.parameters.get("timeout", 30))),
+                    parameters={
+                        k: v
+                        for k, v in draft.parameters.items()
+                        if isinstance(v, (int, float)) and not isinstance(v, bool)
+                    },
+                )
+            )
             await provider.test_connection()
         except ProviderError as exc:
             error = exc.code
             message = str(exc)
         return ConnectionResult(
-            draft_id=body.draft_id, success=error is None, message=message,
-            latency_ms=int((monotonic() - start) * 1000), error_code=error,
-            rate_limit_remaining=None, rate_limit_reset_at=None,
+            draft_id=body.draft_id,
+            success=error is None,
+            message=message,
+            latency_ms=int((monotonic() - start) * 1000),
+            error_code=error,
+            rate_limit_remaining=None,
+            rate_limit_reset_at=None,
         )
 
     @staticmethod
     def _validate_draft(draft: ModelDraft) -> None:
         if not draft.name.strip() or not draft.model_name.strip():
             raise APIError(422, "VALIDATION_ERROR", "模型名称不能为空")
-        if draft.base_url.username or draft.base_url.password or draft.base_url.query or draft.base_url.fragment:
+        if (
+            draft.base_url.username
+            or draft.base_url.password
+            or draft.base_url.query
+            or draft.base_url.fragment
+        ):
             raise APIError(422, "VALIDATION_ERROR", "模型地址不得包含凭证")
         # Parameters are persisted, so only explicitly supported non-secret keys are accepted.
-        if any(key not in {"temperature", "top_p", "max_tokens", "num_ctx", "num_predict", "timeout"} for key in draft.parameters):
+        if any(
+            key not in {"temperature", "top_p", "max_tokens", "num_ctx", "num_predict", "timeout"}
+            for key in draft.parameters
+        ):
             raise APIError(422, "VALIDATION_ERROR", "存在不支持的模型参数")
         for key, value in draft.parameters.items():
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
                 raise APIError(422, "VALIDATION_ERROR", "模型参数必须是有限数值")
             if key == "temperature" and not 0 <= value <= 2:
                 raise APIError(422, "VALIDATION_ERROR", "temperature 超出范围")
@@ -141,7 +207,9 @@ class ModelService:
                 raise APIError(422, "VALIDATION_ERROR", "top_p 超出范围")
             if key == "timeout" and not 0 < value <= 600:
                 raise APIError(422, "VALIDATION_ERROR", "timeout 超出范围")
-            if key in {"max_tokens", "num_ctx", "num_predict"} and (not isinstance(value, int) or value <= 0):
+            if key in {"max_tokens", "num_ctx", "num_predict"} and (
+                not isinstance(value, int) or value <= 0
+            ):
                 raise APIError(422, "VALIDATION_ERROR", "Token 参数必须是正整数")
 
     async def _cleanup_key(self, reference: UUID) -> None:
@@ -163,11 +231,13 @@ class ModelService:
     async def _selection(session: AsyncSession) -> ModelSelection:
         default = await session.get(AppSettings, "default_chat_model_id")
         intro = await session.get(AppSettings, "introduction_model_id")
-        return ModelSelection.model_validate({
-            "default_chat_model_id": json.loads(default.value_json) if default else None,
-            "introduction_model_id": json.loads(intro.value_json) if intro else None,
-            "revision": max(default.revision if default else 0, intro.revision if intro else 0),
-        })
+        return ModelSelection.model_validate(
+            {
+                "default_chat_model_id": json.loads(default.value_json) if default else None,
+                "introduction_model_id": json.loads(intro.value_json) if intro else None,
+                "revision": max(default.revision if default else 0, intro.revision if intro else 0),
+            }
+        )
 
     async def _save_selection(self, session: AsyncSession, body: ModelSelection) -> ModelSelection:
         current = await self._selection(session)
@@ -177,16 +247,25 @@ class ModelService:
             if model_id is not None and not (await self._find(session, model_id)).enabled:
                 raise APIError(409, "MODEL_NOT_CONFIGURED", "请选择启用的模型")
         revision = current.revision + 1
-        for key, value in (("default_chat_model_id", body.default_chat_model_id),
-                           ("introduction_model_id", body.introduction_model_id)):
+        for key, value in (
+            ("default_chat_model_id", body.default_chat_model_id),
+            ("introduction_model_id", body.introduction_model_id),
+        ):
             row = await session.get(AppSettings, key)
             encoded = json.dumps(str(value) if value else None)
             if row is None:
-                session.add(AppSettings(key=key, value_json=encoded, revision=revision, updated_at=int(time()*1000)))
+                session.add(
+                    AppSettings(
+                        key=key,
+                        value_json=encoded,
+                        revision=revision,
+                        updated_at=int(time() * 1000),
+                    )
+                )
             else:
                 row.value_json = encoded
                 row.revision = revision
-                row.updated_at = int(time()*1000)
+                row.updated_at = int(time() * 1000)
         return body.model_copy(update={"revision": revision})
 
     async def update_selection(self, body: ModelSelection) -> ModelSelection:
@@ -203,17 +282,29 @@ class ModelService:
             async with self.database.transaction(immediate=True) as session:
                 if reference and draft.api_key:
                     await self._write_key(reference, draft.api_key.get_secret_value())
-                now = int(time()*1000)
-                row = AiModelConfigs(id=str(model_id), name=draft.name, provider=draft.provider,
-                    base_url=str(draft.base_url), model_name=draft.model_name,
-                    secret_ref=str(reference) if reference else None, enabled=int(draft.enabled),
-                    parameters_json=json.dumps(draft.parameters), revision=0,
-                    connection_status="untested", tested_at=None, created_at=now, updated_at=now)
+                now = int(time() * 1000)
+                row = AiModelConfigs(
+                    id=str(model_id),
+                    name=draft.name,
+                    provider=draft.provider,
+                    base_url=str(draft.base_url),
+                    model_name=draft.model_name,
+                    secret_ref=str(reference) if reference else None,
+                    enabled=int(draft.enabled),
+                    parameters_json=json.dumps(draft.parameters),
+                    revision=0,
+                    connection_status="untested",
+                    tested_at=None,
+                    created_at=now,
+                    updated_at=now,
+                )
                 session.add(row)
                 await session.flush()
                 selection = await self._selection(session)
                 if draft.enabled and selection.default_chat_model_id is None:
-                    await self._save_selection(session, selection.model_copy(update={"default_chat_model_id": model_id}))
+                    await self._save_selection(
+                        session, selection.model_copy(update={"default_chat_model_id": model_id})
+                    )
                 result = await self._view(session, row)
             return result
         except BaseException:
@@ -234,9 +325,19 @@ class ModelService:
                 if await self.in_use(session, row.id):
                     raise APIError(409, "MODEL_IN_USE", "模型正在使用")
                 selection = await self._selection(session)
-                if not draft.enabled and model_id in (selection.default_chat_model_id, selection.introduction_model_id):
+                if not draft.enabled and model_id in (
+                    selection.default_chat_model_id,
+                    selection.introduction_model_id,
+                ):
                     raise APIError(409, "CONFIRMATION_REQUIRED", "请先调整模型选择")
-                if draft.key_action == "keep" and row.secret_ref and (row.provider != draft.provider or row.base_url.rstrip("/") != str(draft.base_url).rstrip("/")):
+                if (
+                    draft.key_action == "keep"
+                    and row.secret_ref
+                    and (
+                        row.provider != draft.provider
+                        or row.base_url.rstrip("/") != str(draft.base_url).rstrip("/")
+                    )
+                ):
                     raise APIError(422, "VALIDATION_ERROR", "修改服务地址或类型时须重新指定密钥")
                 if new_ref:
                     if draft.api_key is None or not draft.api_key.get_secret_value():
@@ -254,7 +355,7 @@ class ModelService:
                 row.revision += 1
                 row.connection_status = "untested"
                 row.tested_at = None
-                row.updated_at = int(time()*1000)
+                row.updated_at = int(time() * 1000)
                 result = await self._view(session, row)
         except BaseException:
             if new_ref:
@@ -274,8 +375,11 @@ class ModelService:
             selection = await self._selection(session)
             changes = {}
             if selection.default_chat_model_id == model_id:
-                other = await session.scalar(select(AiModelConfigs.id).where(
-                    AiModelConfigs.id != row.id, AiModelConfigs.enabled == 1).limit(1))
+                other = await session.scalar(
+                    select(AiModelConfigs.id)
+                    .where(AiModelConfigs.id != row.id, AiModelConfigs.enabled == 1)
+                    .limit(1)
+                )
                 if other and body.replacement_default_id is None:
                     raise APIError(409, "CONFIRMATION_REQUIRED", "请选择替代默认模型")
                 changes["default_chat_model_id"] = body.replacement_default_id

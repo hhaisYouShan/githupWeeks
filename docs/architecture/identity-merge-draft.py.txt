@@ -1,0 +1,220 @@
+"""History-preserving repository identity merges.
+
+Call within a serialized write transaction. Raw snapshot rows are never changed.
+"""
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from github_weekly.infrastructure.database.models import (
+    ChatSessions,
+    Favorites,
+    Repositories,
+    RepositoryIntroductions,
+    RepositoryMetadata,
+    RepositoryNames,
+    RepositoryReadmes,
+    RepositoryRedirects,
+    Tasks,
+)
+from github_weekly.infrastructure.ids import new_id
+
+async def merge_repositories(
+    session: AsyncSession,
+    source: Repositories,
+    target: Repositories,
+    task_id: str,
+    merged_at: int,
+) -> None:
+    """Merge a provisional identity into the confirmed GitHub identity."""
+    if (
+        source.id == target.id
+        or source.identity_status != "provisional"
+        or source.github_repository_id is not None
+        or target.identity_status != "confirmed"
+        or target.github_repository_id is None
+    ):
+        raise ValueError("unsafe repository identity merge")
+    if await session.get(Tasks, task_id) is None:
+        raise LookupError("merge task not found")
+    await _merge_names(session, source.id, target.id)
+    await _merge_metadata(session, source.id, target.id)
+    await _merge_readme(session, source.id, target.id)
+    await _merge_introduction(session, source.id, target.id)
+    await _merge_favorite(session, source.id, target.id)
+    await session.execute(
+        update(ChatSessions).where(ChatSessions.repository_id == source.id)
+        .values(repository_id=target.id)
+    )
+    await session.execute(
+        update(RepositoryRedirects).where(
+            RepositoryRedirects.target_repository_id == source.id
+        ).values(target_repository_id=target.id)
+    )
+    session.add(RepositoryRedirects(
+        source_repository_id=source.id, target_repository_id=target.id,
+        merge_reason="github_repository_id", merged_at=merged_at, task_id=task_id,
+    ))
+    if (source.availability_checked_at or 0) > (target.availability_checked_at or 0):
+        target.availability_status = source.availability_status
+        target.availability_checked_at = source.availability_checked_at
+    source.identity_status = "merged"
+    source.updated_at = max(source.updated_at, merged_at)
+    await session.flush()
+
+
+async def _merge_names(session: AsyncSession, source_id: str, target_id: str) -> None:
+    source_names = (await session.scalars(
+        select(RepositoryNames).where(RepositoryNames.repository_id == source_id)
+    )).all()
+    target_names = {row.normalized_name: row for row in (await session.scalars(
+        select(RepositoryNames).where(RepositoryNames.repository_id == target_id)
+    )).all()}
+    for name in source_names:
+        existing = target_names.get(name.normalized_name)
+        if existing is None:
+            session.add(RepositoryNames(
+                id=str(new_id()), repository_id=target_id, full_name=name.full_name,
+                normalized_name=name.normalized_name, owner=name.owner, name=name.name,
+                first_seen_at=name.first_seen_at, last_seen_at=name.last_seen_at,
+            ))
+        else:
+            if name.last_seen_at > existing.last_seen_at:
+                existing.full_name, existing.owner, existing.name = name.full_name, name.owner, name.name
+            existing.first_seen_at = min(existing.first_seen_at, name.first_seen_at)
+            existing.last_seen_at = max(existing.last_seen_at, name.last_seen_at)
+
+
+async def _merge_favorite(session: AsyncSession, source_id: str, target_id: str) -> None:
+    source = await session.get(Favorites, source_id)
+    if source is None:
+        return
+    target = await session.get(Favorites, target_id)
+    if target is None:
+        session.add(Favorites(repository_id=target_id, created_at=source.created_at))
+    else:
+        target.created_at = min(target.created_at, source.created_at)
+    await session.delete(source)
+
+
+def _timestamp(value: int | None) -> int:
+    return value if value is not None else -1
+
+
+async def _merge_metadata(session: AsyncSession, source_id: str, target_id: str) -> None:
+    sources = (await session.scalars(
+        select(RepositoryMetadata).where(RepositoryMetadata.repository_id == source_id)
+    )).all()
+    targets = {row.field_name: row for row in (await session.scalars(
+        select(RepositoryMetadata).where(RepositoryMetadata.repository_id == target_id)
+    )).all()}
+    for target in targets.values():
+        target.request_revision += 1
+        if target.fetch_status in ("pending", "running"):
+            target.fetch_status = "interrupted"
+    for source in sources:
+        target = targets.get(source.field_name)
+        if target is None:
+            target = RepositoryMetadata(
+                id=str(new_id()), repository_id=target_id, field_name=source.field_name,
+                value_json=source.value_json, value_observed_at=source.value_observed_at,
+                fetch_status=source.fetch_status, last_checked_at=source.last_checked_at,
+                request_revision=source.request_revision + 1, error_code=source.error_code,
+            )
+            session.add(target)
+        else:
+            if source.value_json is not None and (
+                target.value_json is None
+                or _timestamp(source.value_observed_at) > _timestamp(target.value_observed_at)
+            ):
+                target.value_json = source.value_json
+                target.value_observed_at = source.value_observed_at
+            if _timestamp(source.last_checked_at) > _timestamp(target.last_checked_at):
+                target.last_checked_at = source.last_checked_at
+                target.fetch_status = source.fetch_status
+                target.error_code = source.error_code
+            target.request_revision = max(target.request_revision, source.request_revision + 1)
+        source.request_revision = target.request_revision
+        if source.fetch_status in ("pending", "running"):
+            source.fetch_status = "interrupted"
+        if target.fetch_status in ("pending", "running"):
+            target.fetch_status = "interrupted"
+
+
+async def _merge_readme(session: AsyncSession, source_id: str, target_id: str) -> None:
+    source = await session.get(RepositoryReadmes, source_id)
+    target = await session.get(RepositoryReadmes, target_id)
+    if source is None:
+        if target is not None:
+            target.request_revision += 1
+            if target.fetch_status in ("pending", "running"):
+                target.fetch_status = "interrupted"
+        return
+    if target is None:
+        target = RepositoryReadmes(
+            repository_id=target_id, content=source.content, content_hash=source.content_hash,
+            content_version=source.content_version, file_path=source.file_path,
+            source_url=source.source_url, branch=source.branch, fetch_status=source.fetch_status,
+            request_revision=source.request_revision, fetched_at=source.fetched_at,
+            checked_at=source.checked_at, error_code=source.error_code,
+        )
+        session.add(target)
+    else:
+        if source.content is not None and (
+            target.content is None or _timestamp(source.fetched_at) > _timestamp(target.fetched_at)
+        ):
+            changed = target.content != source.content
+            target.content, target.content_hash = source.content, source.content_hash
+            target.file_path, target.source_url, target.branch = source.file_path, source.source_url, source.branch
+            target.fetched_at = source.fetched_at
+            target.content_version = max(target.content_version, source.content_version) + int(changed)
+        if _timestamp(source.checked_at) > _timestamp(target.checked_at):
+            target.checked_at, target.fetch_status, target.error_code = source.checked_at, source.fetch_status, source.error_code
+    target.request_revision = max(target.request_revision, source.request_revision) + 1
+    source.request_revision = target.request_revision
+    if source.fetch_status in ("pending", "running"):
+        source.fetch_status = "interrupted"
+    if target.fetch_status in ("pending", "running"):
+        target.fetch_status = "interrupted"
+
+
+async def _merge_introduction(session: AsyncSession, source_id: str, target_id: str) -> None:
+    source = await session.get(RepositoryIntroductions, source_id)
+    target = await session.get(RepositoryIntroductions, target_id)
+    if source is None:
+        if target is not None:
+            target.request_revision += 1
+            if target.generation_status in ("pending", "running"):
+                target.generation_status = "interrupted"
+        return
+    if target is None:
+        target = RepositoryIntroductions(
+            repository_id=target_id, content=source.content, content_version=source.content_version,
+            source_fingerprint=source.source_fingerprint, source_readme_hash=source.source_readme_hash,
+            source_description_hash=source.source_description_hash, model_config_id=source.model_config_id,
+            provider=source.provider, model_name=source.model_name, generation_status=source.generation_status,
+            request_revision=source.request_revision, generated_at=source.generated_at,
+            updated_at=source.updated_at, error_code=source.error_code,
+        )
+        session.add(target)
+    else:
+        if source.content is not None and (
+            target.content is None or _timestamp(source.generated_at) > _timestamp(target.generated_at)
+        ):
+            changed = target.content != source.content
+            target.content = source.content
+            target.source_fingerprint = source.source_fingerprint
+            target.source_readme_hash = source.source_readme_hash
+            target.source_description_hash = source.source_description_hash
+            target.model_config_id, target.provider, target.model_name = source.model_config_id, source.provider, source.model_name
+            target.generated_at = source.generated_at
+            target.content_version = max(target.content_version, source.content_version) + int(changed)
+        if source.updated_at > target.updated_at:
+            target.updated_at = source.updated_at
+            target.generation_status, target.error_code = source.generation_status, source.error_code
+    target.request_revision = max(target.request_revision, source.request_revision) + 1
+    source.request_revision = target.request_revision
+    if source.generation_status in ("pending", "running"):
+        source.generation_status = "interrupted"
+    if target.generation_status in ("pending", "running"):
+        target.generation_status = "interrupted"

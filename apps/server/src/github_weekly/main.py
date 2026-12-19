@@ -1,4 +1,5 @@
 """FastAPI 组合入口，基础服务与业务就绪状态分离。"""
+
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

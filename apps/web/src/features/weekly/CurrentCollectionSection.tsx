@@ -1,0 +1,32 @@
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { State } from "../../shared/WeeklyUI";
+import { requestError, weeklyBoard } from "../../services/weeklyBoard";
+import { CurrentCollection } from "./CurrentCollection";
+
+export function CurrentCollectionSection() {
+  const client = useQueryClient();
+  const overview = useQuery({
+    queryKey: ["collection", "overview"],
+    queryFn: async ({ signal }) => (await weeklyBoard.overview(signal)).data,
+    refetchInterval: 5000,
+  });
+  const ready = !!overview.data;
+  const period = overview.data?.current_period;
+  useEffect(() => {
+    if (!ready) return;
+    void client.invalidateQueries({ queryKey: ["repositories", "weekly"] });
+    void client.invalidateQueries({ queryKey: ["archive"] });
+  }, [client, ready, period?.id, period?.snapshot_id]);
+
+  if (overview.isPending) return <State kind="loading" title="加载采集状态" />;
+  if (overview.isError)
+    return (
+      <State
+        kind="error"
+        title={requestError(overview.error)}
+        retry={() => void overview.refetch()}
+      />
+    );
+  return <CurrentCollection overview={overview.data} management={false} />;
+}
