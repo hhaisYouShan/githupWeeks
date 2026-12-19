@@ -1,4 +1,5 @@
 """AI provider transport; credentials are supplied by the caller, never persisted here."""
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, TypedDict
@@ -32,6 +33,7 @@ class ProviderConfig:
     model_name: str
     api_key: str | None = field(default=None, repr=False)
     timeout: float = 30.0
+    parameters: dict[str, int | float] = field(default_factory=dict)
 
 
 class HTTPProvider:
@@ -52,6 +54,18 @@ class HTTPProvider:
             return base + ("/chat" if base.endswith("/api") else "/api/chat")
         return base + "/chat/completions"
 
+    def _payload(self, messages: Sequence[ChatMessage], stream: bool) -> dict[str, object]:
+        result: dict[str, object] = {
+            "model": self.config.model_name, "messages": list(messages), "stream": stream,
+        }
+        allowed = {"temperature", "top_p", "num_ctx", "num_predict"} if self.config.provider == "ollama" else {"temperature", "top_p", "max_tokens"}
+        options = {k: v for k, v in self.config.parameters.items() if k in allowed}
+        if self.config.provider == "ollama":
+            result["options"] = options
+        else:
+            result.update(options)
+        return result
+
     @staticmethod
     def _check(response: httpx.Response) -> None:
         if response.is_success:
@@ -64,10 +78,8 @@ class HTTPProvider:
 
     async def generate(self, messages: Sequence[ChatMessage]) -> str:
         try:
-            async with self._client() as client:
-                response = await client.post(self._url(), json={
-                    "model": self.config.model_name, "messages": list(messages), "stream": False,
-                })
+            async with asyncio.timeout(self.config.timeout), self._client() as client:
+                response = await client.post(self._url(), json=self._payload(messages, False))
                 self._check(response)
                 data = response.json()
                 result = (data["message"]["content"] if self.config.provider == "ollama"
@@ -75,7 +87,7 @@ class HTTPProvider:
                 if not isinstance(result, str):
                     raise ValueError()
                 return result
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, TimeoutError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
@@ -84,10 +96,8 @@ class HTTPProvider:
         import json
 
         try:
-            async with self._client() as client:
-                async with client.stream("POST", self._url(), json={
-                    "model": self.config.model_name, "messages": list(messages), "stream": True,
-                }) as response:
+            async with asyncio.timeout(self.config.timeout), self._client() as client:
+                async with client.stream("POST", self._url(), json=self._payload(messages, True)) as response:
                     self._check(response)
                     async for line in response.aiter_lines():
                         if not line:
@@ -112,7 +122,7 @@ class HTTPProvider:
                                 if content:
                                     yield content
                     raise ProviderError("UPSTREAM_UNAVAILABLE", "模型流意外中断")
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, TimeoutError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
