@@ -1,11 +1,32 @@
 import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';
-import {Link,useParams,useSearchParams} from 'react-router-dom';
+import {Link,useParams,useSearchParams,useNavigate} from 'react-router-dom';
 import {Button,State,SearchBox,Pagination} from '../../shared/WeeklyUI';
-import {weeklyService} from '../../services/weekly';
+import {weeklyService,type WeeklyFilters} from '../../services/weekly';
+import type {Repository,Weekly} from '../../services/contracts';
+
+const appearances=[['all','全部项目'],['first','首次上榜'],['continuous','连续上榜'],['again','再次上榜']] as const;
+const sorts=[['rank','默认排名'],['stars_total','总 Stars'],['stars_period','本周 Stars'],['forks_total','Forks']] as const;
+
 export default function RepositoryList({mode}:{mode:'weekly'|'search'|'favorites'}){
- const {date='2026-12-14'}=useParams();const [params,setParams]=useSearchParams();const q=params.get('q')??'';const page=Math.max(1,Number(params.get('page'))||1);const client=useQueryClient();
- const result=useQuery({queryKey:['repositories',mode,date,q,page],queryFn:({signal})=>mode==='weekly'?weeklyService.weekly(date,signal).then(x=>({items:x.items,total:x.items.length,page:1})):mode==='search'?weeklyService.search(q,page,signal):weeklyService.favorites(page,signal)});
- const favorites=useQuery({queryKey:['favoriteIds'],queryFn:async({signal})=>{const first=await weeklyService.favorites(1,signal);const items=[...first.items];for(let p=2;p<=Math.ceil(first.total/20);p++)items.push(...(await weeklyService.favorites(p,signal)).items);return items.map(x=>x.id)}});
- const mutation=useMutation({mutationFn:({id,enabled}:{id:string;enabled:boolean})=>weeklyService.favorite(id,enabled),onSuccess:()=>Promise.all([client.invalidateQueries({queryKey:['favoriteIds']}),client.invalidateQueries({queryKey:['repositories']})])});
- return <><h1>{mode==='weekly'?'每周榜单':mode==='search'?'全局搜索':'我的收藏'}</h1>{mode==='weekly'&&<p>{date} · 模拟榜单</p>}{mode==='search'&&<SearchBox value={q} onSearch={value=>setParams({q:value})}/>} {mutation.isError&&<State kind="error" title="收藏操作失败"/>}{result.isPending?<State kind="loading" title="加载中"/>:result.isError?<State kind="error" title="请求失败" retry={()=>void result.refetch()}/>:result.data.items.length===0?<State kind="empty" title="暂无项目"/>:<>{result.data.items.map(r=><article key={r.id}><small>#{r.rank} · {r.language}</small><h2><Link to={'/project/'+encodeURIComponent(r.owner)+'/'+encodeURIComponent(r.name)}>{r.owner}/{r.name}</Link></h2><p>{r.description}</p><span>Stars {r.stars??'未知'}</span> <Button disabled={mutation.isPending||!favorites.isSuccess} onClick={()=>mutation.mutate({id:r.id,enabled:!favorites.data?.includes(r.id)})}>{favorites.data?.includes(r.id)?'取消收藏':'收藏'}</Button></article>)}{mode!=='weekly'&&<Pagination page={result.data.page} total={result.data.total} onChange={p=>setParams(old=>{const next=new URLSearchParams(old);next.set('page',String(p));return next})}/>}</>}</>
+ const {date}=useParams();const [params,setParams]=useSearchParams();const navigate=useNavigate();
+ const q=(params.get('q')??'').trim();const page=Math.max(1,Number(params.get('page'))||1);const client=useQueryClient();
+ const appearance=appearances.find(([v])=>v===params.get('appearance'))?.[0]??'all';
+ const sort=sorts.find(([v])=>v===params.get('sort'))?.[0]??'rank';
+ const language=params.get('language')??'';
+ const filters:WeeklyFilters={appearance,sort,language:language||undefined};
+ function change(key:string,value:string){setParams(old=>{const next=new URLSearchParams(old);if(value)next.set(key,value);else next.delete(key);next.delete('page');return next})}
+ const result=useQuery({queryKey:['repositories',mode,date,q,page,appearance,sort,language],enabled:mode!=='search'||q.length>0,queryFn:async({signal}):Promise<{items:Repository[];total:number;page:number;weekly:Weekly|null}>=>{
+ if(mode==='weekly'){const x=await weeklyService.weekly(date,signal,filters);return {items:x.items,total:x.items.length,page:1,weekly:x};}
+ if(mode==='search'){const x=await weeklyService.search(q,page,signal);return {...x,items:x.items.map(i=>i.repository),weekly:null};}
+ return {...await weeklyService.favorites(page,signal),weekly:null};
+ }});
+ const archive=useQuery({queryKey:['archive',false],enabled:mode==='weekly',queryFn:({signal})=>weeklyService.periods(signal)});
+ const mutation=useMutation({mutationFn:({id,enabled}:{id:string;enabled:boolean})=>weeklyService.favorite(id,enabled),onSettled:()=>client.invalidateQueries({queryKey:['repositories']})});
+ const w=result.data?.weekly;
+ const dates=archive.data?.periods.filter(p=>p.snapshot_id).map(p=>p.period_start_date)??[];
+ const displayed=w?.display_period?.period_start_date??date??'';
+ function week(d:string){navigate('/weekly/'+encodeURIComponent(d))}
+ return <>{mode==='weekly'?<><div className="gw-hero"><h1>每周开源榜单 <em>✦</em></h1><div className="gw-week"><Button disabled={!w?.previous_date} onClick={()=>w?.previous_date&&week(w.previous_date)}>‹</Button><select aria-label="榜单日期" value={displayed} onChange={e=>week(e.target.value)}>{!dates.includes(displayed)&&<option value={displayed}>{displayed||'最新榜单'}</option>}{dates.map(d=><option key={d}>{d}</option>)}</select><Button disabled={!w?.next_date} onClick={()=>w?.next_date&&week(w.next_date)}>›</Button><span>{w?.display_period?.status??'暂无榜单'} · {w?.snapshot?.project_count??0} 个项目</span></div></div><div className="gw-filters">{appearances.map(([v,label])=><Button key={v} aria-pressed={appearance===v} onClick={()=>change('appearance',v)}>{label} {w?.counts[v]??'—'}</Button>)}<select aria-label="语言" value={language} onChange={e=>change('language',e.target.value)}><option value="">全部语言</option>{w?.languages.map(l=><option key={l.language??'unknown'} value={l.language??'unknown'}>{l.language??'未知语言'}</option>)}</select><select aria-label="排序" value={sort} onChange={e=>change('sort',e.target.value)}>{sorts.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></div></>:<h1>{mode==='search'?'全局搜索':'我的收藏'}</h1>}{mode==='search'&&<SearchBox value={q} onSearch={value=>setParams({q:value})}/>}
+ {mutation.isError&&<State kind="error" title={mutation.error.message}/>}
+ {mode==='search'&&!q?<State kind="empty" title="请输入搜索关键词"/>:result.isPending?<State kind="loading" title="加载中"/>:result.isError?<State kind="error" title={result.error.message} retry={()=>void result.refetch()}/>:result.data.items.length===0?<State kind="empty" title="暂无项目"/>:<>{result.data.items.map(r=><article className="gw-repo" key={r.id}><b className="gw-rank">{r.metrics.rank===null?'—':String(r.metrics.rank).padStart(2,'0')}</b><div className="gw-avatar">{r.name[0]?.toUpperCase()}</div><div className="gw-repo-body"><h2><Link to={'/project/'+encodeURIComponent(r.owner)+'/'+encodeURIComponent(r.name)+(date?'?period_date='+encodeURIComponent(date):'')}>{r.name}</Link><small>{r.owner} · {appearances.find(([v])=>v===r.appearance_status)?.[1]}</small></h2><p>{r.introduction.content??r.description??'暂无介绍'}</p><span>● {r.language??'未知语言'}　 ☆ {r.metrics.stars_total?.toLocaleString()??'—'}　 · {r.availability}</span></div><div className="gw-actions"><Button aria-label="收藏" disabled={mutation.isPending} onClick={()=>mutation.mutate({id:r.id,enabled:!r.favorite})}>{r.favorite?'★':'☆'}</Button><Link to={'/project/'+encodeURIComponent(r.owner)+'/'+encodeURIComponent(r.name)}>AI 对话</Link></div></article>)}{mode!=='weekly'&&<Pagination page={result.data.page} total={result.data.total} onChange={p=>setParams(old=>{const next=new URLSearchParams(old);next.set('page',String(p));return next})}/>}</>}</>
 }

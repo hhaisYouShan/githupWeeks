@@ -1,0 +1,19 @@
+import {useState} from 'react';
+import {useParams,Link} from 'react-router-dom';
+import {useQuery,useInfiniteQuery,useMutation,useQueryClient} from '@tanstack/react-query';
+import {collectionService} from '../../services/collection';
+import {Button,State,Confirm} from '../../shared/WeeklyUI';
+
+export default function TaskPage(){
+ const {runId:id=''}=useParams();const client=useQueryClient();const [rawId,setRawId]=useState<string|null>(null);const [confirm,setConfirm]=useState(false);
+ const detail=useQuery({queryKey:['collection','detail',id],queryFn:({signal})=>collectionService.detail(id,signal),refetchInterval:5000});
+ const events=useInfiniteQuery({queryKey:['collection','events',id],initialPageParam:undefined as number|undefined,queryFn:({pageParam,signal})=>collectionService.events(id,pageParam,signal),getNextPageParam:last=>last.has_more?last.next_cursor??undefined:undefined});
+ const raw=useQuery({queryKey:['collection','raw',id,rawId],enabled:!!rawId,queryFn:({signal})=>collectionService.raw(id,rawId!,signal)});
+ const overview=useQuery({queryKey:['collection','overview'],queryFn:({signal})=>collectionService.overview(signal)});
+ const retry=useMutation({mutationFn:()=>collectionService.retry(id,crypto.randomUUID(),detail.data?.task.retry.confirmation_required?overview.data?.active_collection?.id:undefined),onSuccess:()=>{setConfirm(false);void client.invalidateQueries({queryKey:['collection']});}});
+ return <><Link to="/collection">返回采集管理</Link><h1>任务详情</h1>{detail.isPending?<State kind="loading" title="加载详情"/>:detail.isError?<State kind="error" title={detail.error.message} retry={()=>void detail.refetch()}/>:<><p>{detail.data.task.task_type} · {detail.data.task.status}</p><p>{detail.data.task.error_message}</p><p>校验：{detail.data.validation_status} · 原始 {detail.data.raw_item_count??'—'} · 解析 {detail.data.parsed_item_count??'—'} · 去重 {detail.data.unique_item_count??'—'}</p><Button disabled={!detail.data.task.retry.allowed||retry.isPending||(detail.data.task.retry.confirmation_required&&!overview.isSuccess)} onClick={()=>detail.data.task.retry.confirmation_required?setConfirm(true):retry.mutate()}>重试任务</Button><p>{detail.data.task.retry.message}</p><h2>执行记录</h2>{detail.data.attempts.map(a=><p key={a.id}>第 {a.attempt_no} 次 · {a.status} · {a.duration_ms??'—'} ms</p>)}<h2>原始数据</h2>{detail.data.raw_data_ids.map(r=><Button key={r} onClick={()=>setRawId(r)}>查看 {r}</Button>)}{rawId&&(raw.isPending?<State kind="loading" title="加载原始数据"/>:raw.isError?<State kind="error" title={raw.error.message} retry={()=>void raw.refetch()}/>:<section><Button onClick={()=>setRawId(null)}>关闭</Button><p>{raw.data.http_status} · {raw.data.content_size} bytes</p><pre>{raw.data.text}</pre></section>)}</>}
+ {retry.isError&&<State kind="error" title={retry.error.message}/>}
+ {retry.isSuccess&&<p role="status">重试已受理：<Link to={'/collection/'+retry.data.task_id}>查看任务</Link></p>}
+ {confirm&&<Confirm title="确认重试" busy={retry.isPending} onCancel={()=>setConfirm(false)} onConfirm={()=>retry.mutate()}>确认重试失败任务。</Confirm>}
+ <h2>采集日志</h2><Button onClick={()=>void events.refetch()}>刷新日志</Button>{events.isPending?<State kind="loading" title="加载日志"/>:events.isError?<State kind="error" title={events.error.message} retry={()=>void events.refetch()}/>:<>{events.data.pages.flatMap(p=>p.items).map(e=><p key={e.id}>{e.level} · {e.message}</p>)}{events.hasNextPage&&<Button disabled={events.isFetchingNextPage} onClick={()=>void events.fetchNextPage()}>加载更多日志</Button>}</>}</>;
+}
