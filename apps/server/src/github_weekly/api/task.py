@@ -1,6 +1,9 @@
 """task 模块接口契约，业务实现后替换明确的 501 占位。"""
 
 from uuid import UUID
+import gzip
+import re
+from hashlib import sha256
 from typing import Annotated
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import select, func
@@ -11,7 +14,6 @@ from github_weekly.modules.scheduler import policy, periods
 from github_weekly.modules.task import queue
 from .errors import APIError
 from .schemas import TaskAttempt
-from .errors import NotImplementedAPI
 from .schemas import (
     CursorPage,
     Envelope,
@@ -24,6 +26,7 @@ from .schemas import (
     TaskDetail,
     TaskEvent,
     TaskStatus,
+    ActionGate,
     TaskType,
 )
 
@@ -43,7 +46,9 @@ async def list_tasks(request: Request, page: PageNumber = 1, task_type: TaskType
         total = await session.scalar(select(func.count()).select_from(Tasks).where(*filters)) or 0
         rows = await session.scalars(select(Tasks).where(*filters).order_by(
             Tasks.created_at.desc(), Tasks.id.desc()).offset((page - 1) * 20).limit(20))
-        items = [await task_view(session, row, request.app.state.clock()) for row in rows]
+        period = await policy.current(session, request.app.state.clock())
+        gate = await policy.manual_gate(session, request.app.state.clock())
+        items = [task_projection(row, period.id if period else None, gate) for row in rows]
         data = Page[Task](items=items, total=total, page=page, page_size=20,
                           total_pages=(total + 19) // 20)
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
@@ -96,13 +101,30 @@ async def task_events(task_id: UUID, request: Request, after_id: int | None = No
 
 
 @router.get("/tasks/{task_id}/raw/{raw_id}", operation_id="task_raw", summary="脱敏原始响应", response_model=Envelope[RawData])
-async def task_raw(task_id: UUID, raw_id: UUID) -> Envelope[RawData]:
+async def task_raw(task_id: UUID, raw_id: UUID, request: Request) -> Envelope[RawData]:
     """脱敏原始响应。"""
-    raise NotImplementedAPI()
+    async with ready_database(request).transaction() as session:
+        await require_task(session, task_id)
+        raw = await session.scalar(select(CollectionRawData).join(
+            TaskAttempts, CollectionRawData.attempt_id == TaskAttempts.id
+        ).where(CollectionRawData.id == str(raw_id), TaskAttempts.task_id == str(task_id)))
+        if raw is None:
+            raise APIError(404, "NOT_FOUND", "原始响应不存在")
+        try:
+            body = gzip.decompress(raw.response_body) if raw.content_encoding == "gzip" else raw.response_body
+        except (OSError, EOFError) as exc:
+            raise APIError(500, "STORAGE_FAILURE", "原始响应损坏") from exc
+        if len(body) != raw.content_size or sha256(body).hexdigest() != raw.content_hash:
+            raise APIError(500, "STORAGE_FAILURE", "原始响应校验失败")
+        content = redact_raw(body.decode("utf-8", errors="replace"))
+        data = RawData(id=UUID(raw.id), source_url=raw.source_url, http_status=raw.http_status,
+                       content_type=raw.content_type, content_hash=raw.content_hash,
+                       content_size=raw.content_size, fetched_at=raw.fetched_at, text=content)
+    return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
 
 
 @router.post("/tasks/{task_id}/retry", operation_id="retry_task", summary="重试指定失败任务", response_model=Envelope[TaskAccepted], status_code=202)
-async def retry_task(task_id: UUID, body: RetryRequest) -> Envelope[TaskAccepted]:
+async def retry_task(task_id: UUID, body: RetryRequest, request: Request) -> Envelope[TaskAccepted]:
     """重试指定失败任务。"""
     now = request.app.state.clock()
     async with ready_database(request).transaction(immediate=True) as session:
@@ -128,14 +150,22 @@ async def require_task(session: AsyncSession, task_id: UUID) -> Tasks:
 
 
 async def task_view(session: AsyncSession, task: Tasks, now: int) -> Task:
-    """复用采集重试门禁。"""
     period = await policy.current(session, now)
-    if (task.task_type == "collection" and task.status in {"failed", "interrupted"}
-            and period is not None and task.period_id == period.id):
-        gate = await policy.manual_gate(session, now)
-    else:
+    return task_projection(task, period.id if period else None, await policy.manual_gate(session, now))
+
+
+def task_projection(task: Tasks, period_id: str | None, gate: ActionGate) -> Task:
+    if not (task.task_type == "collection" and task.status in {"failed", "interrupted"}
+            and period_id is not None and task.period_id == period_id):
         gate = policy.denied("CONFLICT", "当前任务不可重试")
     return Task.model_validate({
         **{k: getattr(task, k) for k in Task.model_fields if k != "retry"},
         "retry": gate,
     })
+
+
+def redact_raw(content: str) -> str:
+    """仅对展示副本脱敏，不修改原始字节。"""
+    content = re.sub(r"(?im)^(authorization|proxy-authorization|cookie|set-cookie)\s*:.*$", r"\1: [REDACTED]", content)
+    content = re.sub(r"(?i)\b(?:gh[pousr]_[a-z0-9_]+|github_pat_[a-z0-9_]+)\b", "[REDACTED]", content)
+    return content
