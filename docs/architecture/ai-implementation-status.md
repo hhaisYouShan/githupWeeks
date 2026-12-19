@@ -31,3 +31,7 @@
 ## 第一批实际代码增量
 
 PROJECT-CTRL 已确认凭证职责边界，无需等待 BE-SYSTEM。新增 modules/settings/providers.py（06a0adffdf67fdd8ac4b9040e1d73d3955520b3a），实现统一协议、DeepSeek/OpenAI Compatible 与 Ollama HTTP 适配、普通及流式生成、连接探测及安全错误映射。AI-01/02/03/08 已有初步代码，AI-04 仅 Provider 层实现，尚未接入 API。AI-05/06/07/09 未完成。使用现有 httpx 依赖，未新增依赖或修改契约。待核查 base_url 约定、模型参数透传、总时限及取消语义、凭证和日志安全、真实 SDK/HTTP 选型与架构一致性。Pytest/Pyright 未运行，真实模型未验证。下一步直接实现模型配置持久化、Keyring 补偿、默认选择及路由接入，补充测试。不合并 master。
+
+## 模型查询及草稿测试增量
+
+新增 model_service.py（d7f0f223de267e22d3b87f1991312e0a108c8d33），复用 AiModelConfigs、AppSettings、Database、SecretStore；模型列表、详情、选择查询及草稿连接测试接入 settings.py（21f9a8044ec0b3827b1a6900807f9aa52ae8f6b9）。凭证固定掩码，草稿 keep 不允许跨服务地址复用旧凭证。未修改 Schema。待完成新增、更新、删除、默认选择写入、Keyring 补偿及测试；在途介绍任务关联和 selection revision 规则待核查。数据库未就绪路由保护及 URL 校验需复核。Pytest/Pyright/真实连接均未执行，用户本地验收。不合并 master。
