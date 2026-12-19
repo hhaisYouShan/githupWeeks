@@ -17,7 +17,7 @@ def test_openapi_contract() -> None:
 
 def test_placeholder_is_not_success(tmp_path: Path) -> None:
     with TestClient(create_app(Settings(data_dir=tmp_path)), base_url="http://localhost") as client:
-        response = client.get("/api/v1/search", params={"q": "python"})
+        response = client.get("/api/v1/settings/collection")
         assert response.status_code == 501
         assert response.json()["error"]["code"] == "NOT_IMPLEMENTED"
 
@@ -82,3 +82,12 @@ def test_task_missing_and_retry_missing(tmp_path: Path) -> None:
                                json={"idempotency_key": str(uuid4())})
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "TASK_NOT_FOUND"
+
+
+def test_empty_search_and_favorites(tmp_path: Path) -> None:
+    with TestClient(create_app(Settings(data_dir=tmp_path)), base_url="http://localhost") as client:
+        for path in ("/api/v1/search?q=python", "/api/v1/favorites"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.json()["data"]["items"] == []
+        assert client.get("/api/v1/search", params={"q": "   "}).status_code == 422
