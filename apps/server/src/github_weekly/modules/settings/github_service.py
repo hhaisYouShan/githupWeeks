@@ -274,21 +274,25 @@ class SettingsService:
                 "GitHub 凭证保存失败",
             ) from None
 
-    async def _cleanup_secret(
-        self,
-        reference: UUID,
-    ) -> None:
-        """补偿清理，不记录凭证内容。"""
+    async def _delete_secret(self, reference: UUID) -> None:
+        """显式清除必须确认凭证已移除，不能把存储错误当作成功。"""
         try:
-            await asyncio.to_thread(
-                self.secrets.clear,
-                reference,
-            )
+            await asyncio.to_thread(self.secrets.clear, reference)
+            if await self._read_secret(reference) is not None:
+                raise ValueError("凭证仍存在")
         except Exception:
+            raise APIError(500, "STORAGE_FAILURE", "GitHub 凭证清除失败") from None
+
+    async def _cleanup_secret(self, reference: UUID) -> None:
+        """清理已失效的引用，不改变已提交的操作结果。"""
+        try:
+            await self._delete_secret(reference)
+        except APIError:
             logger.warning(
                 "github.credential_cleanup_failed",
                 module="settings",
-                reference=str(reference),
+                message="清理已失效的 GitHub 凭证失败",
+                error_code="STORAGE_FAILURE",
             )
 
     async def _github_view(
@@ -331,6 +335,7 @@ class SettingsService:
         self,
         body: GithubUpdate,
     ) -> GithubSettings:
+        """按配置版本更新凭证，SQLite 只保存系统凭证库的引用。"""
         token: str | None = None
 
         if body.token_action == "replace":
@@ -354,6 +359,7 @@ class SettingsService:
 
         new_reference: UUID | None = None
         old_reference: UUID | None = None
+        cleared_token: str | None = None
 
         try:
             async with self.database.transaction(
@@ -374,14 +380,7 @@ class SettingsService:
                 if body.token_action == "keep":
                     return await self._github_view(row)
 
-                if body.token_action == "replace":
-                    if token is None:
-                        raise APIError(
-                            422,
-                            "VALIDATION_ERROR",
-                            "请输入 GitHub Token",
-                        )
-
+                if token is not None:
                     new_reference = uuid4()
 
                     # 先写入新凭证，再切换数据库引用。
@@ -415,6 +414,14 @@ class SettingsService:
                 row.revision += 1
                 row.updated_at = utc_ms()
 
+                # P07-02-E05 要求清除失败保留旧配置。先检查数据库写入，
+                # 再删除旧凭证，提交失败时仅使用内存中的旧值补偿。
+                if body.token_action == "clear" and old_reference is not None:
+                    await session.flush()
+                    cleared_token = await self._read_secret(old_reference)
+                    if cleared_token is not None:
+                        await self._delete_secret(old_reference)
+
                 result = GithubSettings(
                     token_configured=new_reference is not None,
                     token_mask=(
@@ -426,16 +433,23 @@ class SettingsService:
                 )
 
         except BaseException:
-            # 数据库未成功提交时，尽可能清除新凭证。
-            # 原有数据库引用及旧凭证保持不变。
             if new_reference is not None:
                 await self._cleanup_secret(new_reference)
+            if cleared_token is not None and old_reference is not None:
+                if await self._read_secret(old_reference) is None:
+                    await self._write_secret(old_reference, cleared_token)
             raise
 
-        # 数据库提交成功后，旧凭证不再被业务读取。
-        if old_reference is not None:
+        if body.token_action == "replace" and old_reference is not None:
             await self._cleanup_secret(old_reference)
 
+        logger.info(
+            "github.settings_updated",
+            module="settings",
+            message="GitHub 凭证配置已更新",
+            revision=result.revision,
+            token_configured=result.token_configured,
+        )
         return result
 
     # ---------------------------------------------------------
@@ -463,6 +477,7 @@ class SettingsService:
         self,
         body: GithubTest,
     ) -> ConnectionResult:
+        """DEC-89 只测试本次选定的凭证，匿名测试不回退到已保存的 Token。"""
         if body.use_saved_token and body.token is not None:
             raise APIError(
                 422,
@@ -593,13 +608,20 @@ class SettingsService:
             error_code = "UPSTREAM_UNAVAILABLE"
             message = "GitHub 网络连接失败"
 
+        duration_ms = round((monotonic() - start) * 1000)
+        log = logger.info if error_code is None else logger.warning
+        log(
+            "github.connection_tested",
+            module="settings",
+            message=message,
+            duration_ms=duration_ms,
+            error_code=error_code,
+        )
         return ConnectionResult(
             draft_id=body.draft_id,
             success=error_code is None,
             message=message,
-            latency_ms=round(
-                (monotonic() - start) * 1000
-            ),
+            latency_ms=duration_ms,
             error_code=error_code,
             rate_limit_remaining=remaining,
             rate_limit_reset_at=reset_at,
@@ -613,20 +635,13 @@ class SettingsService:
     def get_collection_settings(
         now: int,
     ) -> CollectionSettings:
-        monday = policy.monday_of(now)
-        next_at = policy.scheduled_at(monday)
-
-        if next_at <= now:
-            next_at = policy.scheduled_at(
-                monday + policy.WEEK
-            )
-
         return CollectionSettings(
             timezone="Asia/Shanghai",
             scheduled_weekday="Monday",
             scheduled_time="09:00",
             deadline_weekday="Saturday",
+            effective_deadline_weekday=policy.deadline_weekday(),
             deadline_time="00:00",
             retry_minutes=list(policy.RETRY_MINUTES),
-            next_scheduled_at=next_at,
+            next_scheduled_at=policy.next_scheduled_at(now),
         )

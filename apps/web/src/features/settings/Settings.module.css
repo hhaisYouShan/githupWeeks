@@ -1,0 +1,28 @@
+.panel {
+  max-width: 640px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.panel h2 { margin: 0; font-size: 18px; }
+.panel label { margin-top: 16px; }
+.panel input, .panel select { box-sizing: border-box; width: 100%; }
+.hint, .panel small { color: var(--muted); }
+.result { margin-top: 16px; padding: 16px; background: var(--side); border-radius: 8px; }
+.result p { margin: 6px 0 0; }
+.actions {
+  display: flex;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.panel .actions .primary { background: var(--accent); color: white; }
+.panel dialog:has(footer button:nth-child(3)) { width: min(480px, calc(100vw - 64px)); }
+.panel dialog footer button { height: 36px; padding-block: 0; }
+.rules { display: grid; grid-template-columns: max-content 1fr; margin: 12px 0 0; }
+.rules dt, .rules dd { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.rules dt { padding-right: 28px; color: var(--muted); }
+.rules dt:last-of-type, .rules dd:last-of-type { border: none; }
+.rules dd:last-of-type { font-weight: 600; }

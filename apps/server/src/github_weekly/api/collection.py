@@ -1,18 +1,26 @@
 """collection 模块接口契约，业务实现后替换明确的 501 占位。"""
 
 import asyncio
-import httpx
-from pydantic import BaseModel
-from github_weekly.infrastructure.github.trending import TrendingFetchError, fetch_trending
-from github_weekly.modules.collection.parser import TrendingItem, TrendingValidationError
-from github_weekly.modules.collection.parser import parse_trending
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Request
+from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import Tasks
+from github_weekly.infrastructure.github.trending import (
+    REQUEST_TIMEOUT_SECONDS,
+    TRENDING_URL,
+    TrendingFetchError,
+    fetch_trending,
+)
+from github_weekly.modules.collection.parser import (
+    TrendingItem,
+    TrendingValidationError,
+    parse_trending,
+)
 from github_weekly.modules.scheduler import periods, policy
 from github_weekly.modules.snapshot.queries import current_period
 from github_weekly.modules.task import queue
@@ -78,14 +86,10 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
                 failed=values.get("failed", 0) + values.get("interrupted", 0),
                 partial=0,
             )
-        monday = policy.monday_of(now)
-        next_at = policy.scheduled_at(monday)
-        if next_at <= now:
-            next_at = policy.scheduled_at(monday + policy.WEEK)
         period_id = str(period.id) if period else None
         data = CollectionOverview(
             current_period=period,
-            next_scheduled_at=next_at,
+            next_scheduled_at=policy.next_scheduled_at(now),
             last_collection=task_projection(last, period_id, gate) if last else None,
             active_collection=task_projection(active, period_id, gate) if active else None,
             manual_collection=gate,
@@ -147,19 +151,27 @@ async def retry_introductions(body: BatchRetry) -> Envelope[BatchAccepted]:
     """批量重试失败介绍。"""
     raise NotImplementedAPI()
 
+
 class LiveTrendingPreview(BaseModel):
     fetched_at: int
     source_url: str
     items: tuple[TrendingItem, ...]
 
-@router.get("/collection/live-preview", operation_id="live_trending_preview", response_model=Envelope[LiveTrendingPreview])
+
+@router.get(
+    "/collection/live-preview",
+    operation_id="live_trending_preview",
+    response_model=Envelope[LiveTrendingPreview],
+)
 async def live_trending_preview(request: Request) -> Envelope[LiveTrendingPreview]:
     """读取官方实时周榜，不创建历史快照。"""
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS, trust_env=False) as client:
             response = await fetch_trending(client)
         parsed = await asyncio.to_thread(parse_trending, response.body)
     except (TrendingFetchError, TrendingValidationError) as exc:
         raise APIError(503, "TRENDING_UNAVAILABLE", "实时周榜暂时不可用") from exc
-    data = LiveTrendingPreview(fetched_at=response.fetched_at, source_url="https://github.com/trending?since=weekly", items=parsed.items)
+    data = LiveTrendingPreview(
+        fetched_at=response.fetched_at, source_url=TRENDING_URL, items=parsed.items
+    )
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)

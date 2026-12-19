@@ -1,6 +1,7 @@
 """北京时间采集规则。周期终态独立于排队、执行和重试计时。"""
 
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -22,6 +23,11 @@ WEEK = timedelta(weeks=1)
 COLLECTION_DEADLINE_DAYS = 6
 
 
+def deadline_weekday() -> Literal["Saturday", "Sunday"]:
+    """设置和手动采集提示与当前执行窗口一致。"""
+    return "Sunday" if COLLECTION_DEADLINE_DAYS == 6 else "Saturday"
+
+
 def deadline_at(monday: date) -> int:
     """北京时间周期截止，临时延长至周日零点。"""
     deadline = datetime.combine(monday + timedelta(days=COLLECTION_DEADLINE_DAYS), time.min, ZONE)
@@ -36,6 +42,13 @@ def monday_of(now: int) -> date:
 def scheduled_at(monday: date) -> int:
     """DEC-04 固定周一 09:00。"""
     return int(datetime.combine(monday, time(9), ZONE).timestamp() * 1000)
+
+
+def next_scheduled_at(now: int) -> int:
+    """设置页和采集概览共用下次计划时间，不含补偿与重试。"""
+    monday = monday_of(now)
+    scheduled = scheduled_at(monday)
+    return scheduled if scheduled > now else scheduled_at(monday + WEEK)
 
 
 def new_period(monday: date, now: int, *, first: bool = False) -> CollectionPeriods:
@@ -137,8 +150,11 @@ async def manual_gate(session: AsyncSession, now: int) -> ActionGate:
     ):
         return denied("COLLECTION_ALREADY_SUCCEEDED", "本周已采集")
     if not period or not in_window(period, now):
+        temporary = deadline_weekday() == "Sunday"
+        day = "周日" if temporary else "周六"
+        note = "（临时验收规则）" if temporary else ""
         return denied(
-            "COLLECTION_WINDOW_CLOSED", "仅北京时间周一 09:00 至周日 00:00 前可采集（临时验收规则）"
+            "COLLECTION_WINDOW_CLOSED", f"仅北京时间周一 09:00 至{day} 00:00 前可采集{note}"
         )
     if now < await rate_limit(session):
         return denied("RATE_LIMITED", "GitHub 限流中，请等待允许请求的时间")

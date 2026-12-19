@@ -2,17 +2,50 @@ import {useSearchParams} from 'react-router-dom';
 import {useQuery} from '@tanstack/react-query';
 import {settingsService} from '../../services/settings';
 import {Button,State} from '../../shared/WeeklyUI';
+import {beijingTime} from '../weekly/board';
 import GeneralSettingsPage from './GeneralSettingsPage';
 import GithubSettingsPage from './GithubSettingsPage';
 import ModelSettingsPage from './ModelSettingsPage';
+import styles from './Settings.module.css';
+
+const weekdays = {Monday:'周一', Saturday:'周六', Sunday:'周日'};
+
 function CollectionRules(){
- const q=useQuery({queryKey:['settings','collection'],queryFn:({signal})=>settingsService.collection(signal)});
- if(q.isPending)return <State kind="loading" title="加载采集规则"/>;
- if(q.isError)return <State kind="error" title={q.error.message} retry={()=>void q.refetch()}/>;
- return <section><h2>采集规则（只读）</h2><p>时区：{q.data.timezone}</p><p>计划：{q.data.scheduled_weekday} {q.data.scheduled_time}</p><p>截止：{q.data.deadline_weekday} {q.data.deadline_time}</p><p>重试间隔：{q.data.retry_minutes.join('、')} 分钟</p></section>;
+  const query=useQuery({
+    queryKey:['settings','collection'],
+    queryFn:({signal})=>settingsService.collection(signal),
+    refetchInterval:60000,
+  });
+  if(query.isPending)return <State kind="loading" title="加载采集规则"/>;
+  if(query.isError)return <State kind="error" title={query.error.message} retry={()=>void query.refetch()}/>;
+  const rule=query.data;
+  const temporary=rule.effective_deadline_weekday!==rule.deadline_weekday;
+  return <section className={styles.panel}>
+    <h2>采集规则（只读）</h2>
+    <dl className={styles.rules}>
+      <dt>采集范围</dt><dd>GitHub Trending 周榜 · 全部语言</dd>
+      <dt>时区</dt><dd>北京时间（{rule.timezone}）</dd>
+      <dt>自动采集</dt><dd>每{weekdays[rule.scheduled_weekday]} {rule.scheduled_time}</dd>
+      <dt>失败重试</dt><dd>最多 {rule.retry_minutes.length} 次，依次等待 {rule.retry_minutes.join('、')} 分钟</dd>
+      <dt>延迟采集截止</dt>
+      <dd>
+        {weekdays[rule.effective_deadline_weekday]} {rule.deadline_time} 前
+        {temporary&&<span>（临时验收，正式截止为{weekdays[rule.deadline_weekday]} {rule.deadline_time}）</span>}
+      </dd>
+      <dt>下次采集</dt><dd>{rule.next_scheduled_at===null?'暂未提供':beijingTime(rule.next_scheduled_at)}</dd>
+    </dl>
+  </section>;
 }
+
 const tabs=[['general','常规设置'],['github','GitHub 配置'],['models','AI 模型'],['collection','采集规则']] as const;
 export default function SettingsPage(){
- const [params,setParams]=useSearchParams();const tab=params.get('tab')??'general';
- return <><h1>系统设置</h1><nav aria-label="设置分类">{tabs.map(([id,label])=><Button key={id} aria-pressed={tab===id} onClick={()=>setParams({tab:id})}>{label}</Button>)}</nav>{tab==='github'?<GithubSettingsPage/>:tab==='models'?<ModelSettingsPage/>:tab==='collection'?<CollectionRules/>:<GeneralSettingsPage/>}</>;
+  const [params,setParams]=useSearchParams();
+  const tab=params.get('tab')??'general';
+  return <>
+    <h1>系统设置</h1>
+    <nav className="gw-tabs" aria-label="设置分类">
+      {tabs.map(([id,label])=><Button key={id} aria-pressed={tab===id} onClick={()=>setParams({tab:id})}>{label}</Button>)}
+    </nav>
+    {tab==='github'?<GithubSettingsPage/>:tab==='models'?<ModelSettingsPage/>:tab==='collection'?<CollectionRules/>:<GeneralSettingsPage/>}
+  </>;
 }

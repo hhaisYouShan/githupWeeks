@@ -23,7 +23,7 @@ def main() -> None:
         if path.startswith("/api/v1/")
         for op in methods.values()
     ]
-    if len(operations) != 60 or len(set(operations)) != 60:
+    if len(operations) != 61 or len(set(operations)) != len(operations):
         raise RuntimeError("Unexpected V1 operation inventory")
     target.write_text(
         json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"

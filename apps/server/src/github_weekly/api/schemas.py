@@ -453,7 +453,7 @@ class GithubSettings(Contract):
 class GithubUpdate(Contract):
     """GithubUpdate 接口数据结构。"""
 
-    revision: int
+    revision: StrictInt
     token_action: Literal["keep", "replace", "clear"]
     token: SecretStr | None = None
 
@@ -462,7 +462,7 @@ class GithubTest(Contract):
     """GithubTest 接口数据结构。"""
 
     token: SecretStr | None = None
-    use_saved_token: bool = False
+    use_saved_token: bool = Field(default=False, strict=True)
     draft_id: UUID
 
 
@@ -485,6 +485,7 @@ class CollectionSettings(Contract):
     scheduled_weekday: Literal["Monday"]
     scheduled_time: Literal["09:00"]
     deadline_weekday: Literal["Saturday"]
+    effective_deadline_weekday: Literal["Saturday", "Sunday"]
     deadline_time: Literal["00:00"]
     retry_minutes: list[int]
     next_scheduled_at: int | None

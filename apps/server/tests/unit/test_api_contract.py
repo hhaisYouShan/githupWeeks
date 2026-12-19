@@ -16,8 +16,11 @@ def test_openapi_contract() -> None:
         if path.startswith("/api/v1/")
         for op in methods.values()
     ]
-    assert len(operations) == 60
-    assert len({op["operationId"] for op in operations}) == 60
+    assert len(operations) == 61
+    assert len({op["operationId"] for op in operations}) == len(operations)
+    assert schema["paths"]["/api/v1/collection/live-preview"]["get"]["operationId"] == (
+        "live_trending_preview"
+    )
     assert (
         "text/event-stream"
         in schema["paths"]["/api/v1/events"]["get"]["responses"]["200"]["content"]
@@ -26,7 +29,7 @@ def test_openapi_contract() -> None:
 
 def test_placeholder_is_not_success(tmp_path: Path) -> None:
     with TestClient(create_app(Settings(data_dir=tmp_path)), base_url="http://localhost") as client:
-        response = client.get("/api/v1/settings/collection")
+        response = client.get("/api/v1/data/info")
         assert response.status_code == 501
         assert response.json()["error"]["code"] == "NOT_IMPLEMENTED"
 

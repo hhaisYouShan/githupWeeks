@@ -1,13 +1,13 @@
-"""settings 模块接口契约，业务实现后替换明确的 501 占位。"""
+"""常规设置、GitHub 凭证、采集规则和模型配置。"""
 
 from uuid import UUID
 
 from fastapi import APIRouter, Request
 
 from github_weekly.modules.settings.general_service import GeneralSettingsService
+from github_weekly.modules.settings.github_service import SettingsService
 from github_weekly.modules.settings.model_service import ModelService
 
-from .errors import NotImplementedAPI
 from .schemas import (
     CollectionSettings,
     ConnectionResult,
@@ -37,7 +37,6 @@ router = APIRouter(
         422: {"model": ErrorResponse},
         429: {"model": ErrorResponse},
         500: {"model": ErrorResponse},
-        501: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
 )
@@ -81,9 +80,13 @@ async def update_general(
     summary="GitHub 掩码配置",
     response_model=Envelope[GithubSettings],
 )
-async def get_github() -> Envelope[GithubSettings]:
+async def get_github(request: Request) -> Envelope[GithubSettings]:
     """GitHub 掩码配置。"""
-    raise NotImplementedAPI()
+    service = SettingsService(ready_database(request), request.app.state.secrets)
+    return Envelope(
+        data=await service.get_github(),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
 @router.put(
@@ -92,9 +95,13 @@ async def get_github() -> Envelope[GithubSettings]:
     summary="保存或清除 Token",
     response_model=Envelope[GithubSettings],
 )
-async def update_github(body: GithubUpdate) -> Envelope[GithubSettings]:
+async def update_github(request: Request, body: GithubUpdate) -> Envelope[GithubSettings]:
     """保存或清除 Token。"""
-    raise NotImplementedAPI()
+    service = SettingsService(ready_database(request), request.app.state.secrets)
+    return Envelope(
+        data=await service.update_github(body),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
 @router.post(
@@ -103,9 +110,13 @@ async def update_github(body: GithubUpdate) -> Envelope[GithubSettings]:
     summary="测试草稿不保存",
     response_model=Envelope[ConnectionResult],
 )
-async def test_github(body: GithubTest) -> Envelope[ConnectionResult]:
+async def test_github(request: Request, body: GithubTest) -> Envelope[ConnectionResult]:
     """测试草稿不保存。"""
-    raise NotImplementedAPI()
+    service = SettingsService(ready_database(request), request.app.state.secrets)
+    return Envelope(
+        data=await service.test_github(body),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
 @router.get(
@@ -114,9 +125,12 @@ async def test_github(body: GithubTest) -> Envelope[ConnectionResult]:
     summary="只读采集规则",
     response_model=Envelope[CollectionSettings],
 )
-async def get_collection_settings() -> Envelope[CollectionSettings]:
+async def get_collection_settings(request: Request) -> Envelope[CollectionSettings]:
     """只读采集规则。"""
-    raise NotImplementedAPI()
+    return Envelope(
+        data=SettingsService.get_collection_settings(request.app.state.clock()),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
 @router.get(
