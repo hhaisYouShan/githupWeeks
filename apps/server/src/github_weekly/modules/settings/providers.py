@@ -1,0 +1,125 @@
+"""AI provider transport; credentials are supplied by the caller, never persisted here."""
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, field
+from typing import Literal, Protocol, TypedDict
+
+import httpx
+
+
+class ChatMessage(TypedDict):
+    role: str
+    content: str
+
+
+class ProviderError(Exception):
+    """Safe error without upstream response bodies or credentials."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class AIProvider(Protocol):
+    async def generate(self, messages: Sequence[ChatMessage]) -> str: ...
+    def stream(self, messages: Sequence[ChatMessage]) -> AsyncIterator[str]: ...
+    async def test_connection(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    provider: Literal["deepseek", "ollama", "openai_compatible"]
+    base_url: str
+    model_name: str
+    api_key: str | None = field(default=None, repr=False)
+    timeout: float = 30.0
+
+
+class HTTPProvider:
+    def __init__(self, config: ProviderConfig) -> None:
+        self.config = config
+
+    def _client(self) -> httpx.AsyncClient:
+        headers = {}
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        return httpx.AsyncClient(
+            headers=headers, timeout=self.config.timeout, follow_redirects=False
+        )
+
+    def _url(self) -> str:
+        base = self.config.base_url.rstrip("/")
+        if self.config.provider == "ollama":
+            return base + ("/chat" if base.endswith("/api") else "/api/chat")
+        return base + "/chat/completions"
+
+    @staticmethod
+    def _check(response: httpx.Response) -> None:
+        if response.is_success:
+            return
+        if response.status_code in (401, 403):
+            raise ProviderError("CREDENTIAL_REQUIRED", "模型凭证验证失败")
+        if response.status_code == 429:
+            raise ProviderError("RATE_LIMITED", "模型服务限流")
+        raise ProviderError("UPSTREAM_UNAVAILABLE", "模型服务请求失败")
+
+    async def generate(self, messages: Sequence[ChatMessage]) -> str:
+        try:
+            async with self._client() as client:
+                response = await client.post(self._url(), json={
+                    "model": self.config.model_name, "messages": list(messages), "stream": False,
+                })
+                self._check(response)
+                data = response.json()
+                result = (data["message"]["content"] if self.config.provider == "ollama"
+                          else data["choices"][0]["message"]["content"])
+                if not isinstance(result, str):
+                    raise ValueError()
+                return result
+        except httpx.TimeoutException:
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
+
+    async def stream(self, messages: Sequence[ChatMessage]) -> AsyncIterator[str]:
+        import json
+
+        try:
+            async with self._client() as client:
+                async with client.stream("POST", self._url(), json={
+                    "model": self.config.model_name, "messages": list(messages), "stream": True,
+                }) as response:
+                    self._check(response)
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        if self.config.provider == "ollama":
+                            data = json.loads(line)
+                            if data.get("error"):
+                                raise ValueError()
+                            content = data.get("message", {}).get("content", "")
+                            if content:
+                                yield content
+                            if data.get("done"):
+                                return
+                        elif line.startswith("data:"):
+                            payload = line[5:].strip()
+                            if payload == "[DONE]":
+                                return
+                            data = json.loads(payload)
+                            choices = data.get("choices", [])
+                            if choices:
+                                content = choices[0].get("delta", {}).get("content")
+                                if content:
+                                    yield content
+                    raise ProviderError("UPSTREAM_UNAVAILABLE", "模型流意外中断")
+        except httpx.TimeoutException:
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
+
+    async def test_connection(self) -> None:
+        await self.generate([{"role": "user", "content": "Reply OK."}])
+
+
+def create_provider(config: ProviderConfig) -> AIProvider:
+    return HTTPProvider(config)
