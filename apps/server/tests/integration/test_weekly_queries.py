@@ -212,3 +212,74 @@ async def test_filters_and_sort(history: AsyncClient) -> None:
         assert [r.name for r in data.items] == names
         assert data.counts.model_dump() == {"all": 3, "first": 1, "continuous": 1, "again": 1}
         assert {v.language: v.count for v in data.languages} == {"Python": 2, None: 1}
+
+
+async def test_collection_claim_recovery_and_budget(tmp_path: Path) -> None:
+    """独立库验证实际领取扣预算、并发门禁及重启恢复。"""
+    from github_weekly.infrastructure.database.models import CollectionPeriods, TaskAttempts, Tasks
+    from github_weekly.modules.scheduler import periods, policy
+    from github_weekly.modules.task import queue
+
+    start = scheduled_at(FIRST)
+    db, _, _ = await initialize_database(
+        tmp_path / "database" / "github_weekly.sqlite3", clock=lambda: start
+    )
+    now = scheduled_at(FIRST + WEEK)
+    try:
+        async with db.transaction(immediate=True) as session:
+            task = await periods.schedule(session, now, "scheduled")
+            assert task is not None
+            period = await policy.current(session, now)
+            assert period is not None
+            assert period.initial_auto_used == 0
+            claimed = await queue.claim(session, now)
+            assert claimed is not None
+            assert period.initial_auto_used == 1
+            assert period.retry_used == 0
+            assert await queue.claim(session, now) is None
+        async with db.transaction(immediate=True) as session:
+            await periods.recover(session, now + 1000, restored=False)
+            old = await session.get(Tasks, claimed.task_id)
+            attempt = await session.get(TaskAttempts, claimed.attempt_id)
+            assert old is not None and old.status == "interrupted"
+            assert attempt is not None and attempt.status == "interrupted"
+            retry = await periods.schedule(session, now + 1000, "startup")
+            assert retry is not None
+            next_claim = await queue.claim(session, now + 1000)
+            assert next_claim is not None
+            period = await session.get(CollectionPeriods, claimed.period_id)
+            assert period is not None and period.retry_used == 1
+            assert period.initial_auto_used == 1
+    finally:
+        await db.close()
+
+
+async def test_collection_transaction_rollback(tmp_path: Path) -> None:
+    """写事务失败后任务领取及预算必须一起回滚。"""
+    from github_weekly.infrastructure.database.models import Tasks
+    from github_weekly.modules.scheduler import periods, policy
+    from github_weekly.modules.task import queue
+
+    start = scheduled_at(FIRST)
+    db, _, _ = await initialize_database(
+        tmp_path / "database" / "github_weekly.sqlite3", clock=lambda: start
+    )
+    now = scheduled_at(FIRST + WEEK)
+    try:
+        async with db.transaction(immediate=True) as session:
+            task = await periods.schedule(session, now, "scheduled")
+            assert task is not None
+            task_id = task.id
+        with pytest.raises(RuntimeError, match="rollback probe"):
+            async with db.transaction(immediate=True) as session:
+                assert await queue.claim(session, now) is not None
+                raise RuntimeError("rollback probe")
+        async with db.transaction(immediate=True) as session:
+            task = await session.get(Tasks, task_id)
+            period = await policy.current(session, now)
+            assert task is not None and task.status == "queued"
+            assert period is not None and period.initial_auto_used == 0
+            assert period.retry_used == 0
+            assert await queue.claim(session, now) is not None
+    finally:
+        await db.close()
