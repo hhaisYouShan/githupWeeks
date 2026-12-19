@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 
+from github_weekly.modules.settings.general_service import GeneralSettingsService
 from github_weekly.modules.settings.model_service import ModelService
 
 from .errors import NotImplementedAPI
@@ -25,6 +26,7 @@ from .schemas import (
     ModelTest,
     ModelUpdate,
 )
+from .task import ready_database
 
 router = APIRouter(
     tags=["settings"],
@@ -47,9 +49,13 @@ router = APIRouter(
     summary="常规配置",
     response_model=Envelope[GeneralSettings],
 )
-async def get_general() -> Envelope[GeneralSettings]:
+async def get_general(request: Request) -> Envelope[GeneralSettings]:
     """常规配置。"""
-    raise NotImplementedAPI()
+    service = GeneralSettingsService(ready_database(request))
+    return Envelope(
+        data=await service.get_general(),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
 @router.put(
@@ -58,9 +64,15 @@ async def get_general() -> Envelope[GeneralSettings]:
     summary="保存常规配置",
     response_model=Envelope[GeneralSettings],
 )
-async def update_general(body: GeneralUpdate) -> Envelope[GeneralSettings]:
+async def update_general(
+    request: Request, body: GeneralUpdate
+) -> Envelope[GeneralSettings]:
     """保存常规配置。"""
-    raise NotImplementedAPI()
+    service = GeneralSettingsService(ready_database(request))
+    return Envelope(
+        data=await service.update_general(body),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
 
 
 @router.get(

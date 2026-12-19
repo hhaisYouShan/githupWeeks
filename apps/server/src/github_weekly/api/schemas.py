@@ -6,7 +6,7 @@ from datetime import date
 from typing import Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, SecretStr, StrictInt
 
 PeriodStatus = Literal["pending", "success_normal", "success_delayed", "missed", "exempt"]
 IntroStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "interrupted"]
@@ -437,9 +437,9 @@ class GeneralUpdate(Contract):
     """GeneralUpdate 接口数据结构。"""
 
     theme: Literal["light", "dark", "system"]
-    sidebar_width: int | None = None
-    ai_panel_width: int | None = None
-    revision: int
+    sidebar_width: StrictInt | None = None
+    ai_panel_width: StrictInt | None = None
+    revision: StrictInt
 
 
 class GithubSettings(Contract):
