@@ -13,11 +13,12 @@ export function CurrentCollectionSection() {
   });
   const ready = !!overview.data;
   const period = overview.data?.current_period;
+  const metadata = overview.data?.metadata;
   useEffect(() => {
     if (!ready) return;
     void client.invalidateQueries({ queryKey: ["repositories", "weekly"] });
     void client.invalidateQueries({ queryKey: ["archive"] });
-  }, [client, ready, period?.id, period?.snapshot_id]);
+  }, [client, ready, period?.id, period?.snapshot_id, metadata?.succeeded, metadata?.partial, metadata?.failed]);
 
   if (overview.isPending) return <State kind="loading" title="加载采集状态" />;
   if (overview.isError)

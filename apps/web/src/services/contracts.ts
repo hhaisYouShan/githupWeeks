@@ -46,6 +46,7 @@ export interface Introduction {
   content: string | null;
   content_version: number;
   generation_status: IntroStatus;
+  active_task_id: string | null;
   stale: boolean;
   generated_at: number | null;
   error_code: string | null;
@@ -61,6 +62,7 @@ export interface Repository {
   description: string | null;
   language: string | null;
   license: string | null;
+  topics: string[];
   availability: "unknown" | "available" | "inaccessible" | "deleted";
   metadata_updated_at: number | null;
   introduction: Introduction;
@@ -123,6 +125,7 @@ export interface Detail {
   source_period: Period | null;
   aliases: Array<string>;
   readme: Readme;
+  metadata_refresh_active: boolean;
   metadata_fields: Array<MetadataField>;
   chat_gate: ActionGate;
 }
@@ -140,6 +143,7 @@ export interface Readme {
   usable_for_chat: boolean;
   error_code: string | null;
   active_task_id: string | null;
+  manual_refresh_active: boolean;
 }
 export interface MetadataField {
   field_name: string;

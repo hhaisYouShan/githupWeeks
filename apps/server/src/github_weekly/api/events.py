@@ -1,15 +1,58 @@
-"""events 模块接口契约，业务实现后替换明确的 501 占位。"""
+"""SSE 只读取已提交状态。重连从当前快照开始。"""
 
+import asyncio
+from collections.abc import AsyncIterator
+from time import monotonic
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header
-from starlette.responses import Response
+from fastapi import APIRouter, Header, Request
+from sqlalchemy import select
+from starlette.responses import Response, StreamingResponse
 
-from .errors import NotImplementedAPI
-from .schemas import (
-    ErrorResponse,
-)
+from github_weekly.infrastructure.database.models import TaskEvents
+from github_weekly.modules.ai_chat.generation import ACTIVE
+
+from .chat import chat_service
+from .errors import APIError
+from .schemas import ErrorResponse, EventData, Generation
+from .task import ready_database
+
+
+def event(
+    kind: str,
+    epoch: UUID,
+    *,
+    generation: Generation | None = None,
+    delta: str | None = None,
+    task: TaskEvents | None = None,
+    status: str | None = None,
+) -> str:
+    event_id = f"{epoch}:{kind}:{task.id if task else 0}"
+    if generation:
+        event_id = f"{generation.id}:{kind}:{len(generation.partial_content)}"
+    data = EventData(
+        event_id=event_id,
+        data_epoch=epoch,
+        generation_id=generation.id if generation else None,
+        task_id=generation.task_id if generation else UUID(task.task_id) if task else None,
+        status=generation.status if generation else task.event_type if task else status,
+        delta=delta,
+        partial_content=generation.partial_content if generation else None,
+        error_code=generation.error_code if generation else None,
+        message=task.message if task else None,
+        generation=generation if kind in ("snapshot", "terminal") else None,
+    )
+    return f"id: {event_id}\nevent: {kind}\ndata: {data.model_dump_json()}\n\n"
+
+
+def stream(events: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(
+        events,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
 
 router = APIRouter(
     tags=["events"],
@@ -34,9 +77,40 @@ router = APIRouter(
     response_class=Response,
     responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
 )
-async def system_events(last_event_id: Annotated[str | None, Header()] = None) -> None:
-    """全局状态事件。"""
-    raise NotImplementedAPI()
+async def system_events(
+    request: Request, last_event_id: Annotated[str | None, Header()] = None
+) -> Response:
+    db = ready_database(request)
+    runtime = request.app.state.runtime
+    epoch = runtime.data_epoch
+
+    async def changes() -> AsyncIterator[str]:
+        async with db.transaction() as session:
+            cursor = (
+                await session.scalar(select(TaskEvents.id).order_by(TaskEvents.id.desc()).limit(1))
+                or 0
+            )
+        yield event("snapshot", epoch, status="ready")
+        sent = monotonic()
+        while runtime.ready and runtime.data_epoch == epoch:
+            await asyncio.sleep(1)
+            async with db.transaction() as session:
+                rows = await session.scalars(
+                    select(TaskEvents)
+                    .where(TaskEvents.id > cursor)
+                    .order_by(TaskEvents.id)
+                    .limit(100)
+                )
+            for row in rows:
+                cursor = row.id
+                yield event("status", epoch, task=row)
+                sent = monotonic()
+            if monotonic() - sent >= 15:
+                yield event("heartbeat", epoch)
+                sent = monotonic()
+        yield event("reset", epoch, status="maintenance")
+
+    return stream(changes())
 
 
 @router.get(
@@ -48,7 +122,32 @@ async def system_events(last_event_id: Annotated[str | None, Header()] = None) -
     responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
 )
 async def generation_events(
-    generation_id: UUID, last_event_id: Annotated[str | None, Header()] = None
-) -> None:
-    """生成流及断线恢复。"""
-    raise NotImplementedAPI()
+    request: Request, generation_id: UUID, last_event_id: Annotated[str | None, Header()] = None
+) -> Response:
+    service = chat_service(request)
+    current = await service.get(generation_id)
+    epoch = request.app.state.runtime.data_epoch
+
+    async def changes() -> AsyncIterator[str]:
+        state = current
+        yield event("snapshot", epoch, generation=state)
+        sent = monotonic()
+        while state.status in ACTIVE:
+            await asyncio.sleep(0.1)
+            previous = state.partial_content
+            try:
+                state = await service.get(generation_id)
+            except APIError:
+                yield event("reset", epoch, status="deleted")
+                return
+            if state.partial_content != previous:
+                yield event(
+                    "delta", epoch, generation=state, delta=state.partial_content[len(previous) :]
+                )
+                sent = monotonic()
+            elif monotonic() - sent >= 15:
+                yield event("heartbeat", epoch, generation=state)
+                sent = monotonic()
+        yield event("terminal", epoch, generation=state)
+
+    return stream(changes())

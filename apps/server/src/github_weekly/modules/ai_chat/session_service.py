@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.api.errors import APIError
-from github_weekly.api.schemas import CursorPage, Message, Page, Session
+from github_weekly.api.schemas import ContextSource, CursorPage, Message, Page, Session
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import (
     AiModelConfigs,
@@ -19,6 +19,13 @@ from github_weekly.infrastructure.database.models import (
     ChatSessions,
     Repositories,
 )
+
+
+async def sources_for(db: AsyncSession, generation_id: str) -> list[ContextSource]:
+    rows = await db.scalars(
+        select(ChatContextSources).where(ChatContextSources.generation_id == generation_id)
+    )
+    return [ContextSource.model_validate(row, from_attributes=True) for row in rows]
 
 
 class SessionService:
@@ -150,17 +157,6 @@ class SessionService:
                     if row.active_generation_id
                     else None
                 )
-                sources = (
-                    (
-                        await db.scalars(
-                            select(ChatContextSources).where(
-                                ChatContextSources.generation_id == generation.id
-                            )
-                        )
-                    ).all()
-                    if generation
-                    else []
-                )
                 items.append(
                     Message.model_validate(
                         {
@@ -175,18 +171,7 @@ class SessionService:
                             "created_at": row.created_at,
                             "updated_at": row.updated_at,
                             "model_name": generation.model_name if generation else None,
-                            "sources": [
-                                {
-                                    "source_type": s.source_type,
-                                    "source_identifier": s.source_identifier,
-                                    "source_version": s.source_version,
-                                    "content_hash": s.content_hash,
-                                    "source_url": s.source_url,
-                                    "included": bool(s.included),
-                                    "truncated": bool(s.truncated),
-                                }
-                                for s in sources
-                            ],
+                            "sources": await sources_for(db, generation.id) if generation else [],
                         }
                     )
                 )

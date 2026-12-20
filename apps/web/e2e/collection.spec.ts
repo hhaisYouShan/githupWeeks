@@ -3,6 +3,7 @@ test('采集完成后刷新当前榜单，历史榜单不显示采集面板', as
   let stage: 'empty' | 'running' | 'ready' = 'empty';
   let weeklyCalls = 0;
   let postedKey = '';
+  let readmeStage = 'auto';
   const period = () => ({
     id: 'period-1', period_key: '2026-12-14', period_start_date: '2026-12-14',
     status: stage === 'ready' ? 'success_delayed' : 'pending',
@@ -46,9 +47,28 @@ test('采集完成后刷新当前榜单，历史榜单不显示采集面板', as
         previous_date: null, next_date: null,
       }) });
     }
-    if (path.endsWith('/repositories/resolve')) { expect(new URL(route.request().url()).searchParams.get('period_date')).toBe('2026-12-14'); return route.fulfill({ json: wrap({ repository: { id: 'repo-1', full_name: 'demo/demo-project', description: 'fixture', language: 'TypeScript', metrics: { stars_total: 42, forks_total: 0 }, favorite: false, introduction: { content: null } }, chat_gate: { allowed: false, message: '不可用' } }) }); }
+    if (path.endsWith('/repositories/resolve')) {
+      expect(new URL(route.request().url()).searchParams.get('period_date')).toBe('2026-12-14');
+      return route.fulfill({ json: wrap({
+        repository: { id: 'repo-1', name: 'demo-project', full_name: 'demo/demo-project',
+          description: 'fixture', language: 'TypeScript', license: 'MIT', topics: ['demo'],
+          metadata_updated_at: null, metrics: { stars_total: 42, forks_total: 0 },
+          favorite: false, introduction: { content: null } },
+        readme: { fetch_status: readmeStage === 'failed' ? 'failed' : 'succeeded',
+          active_task_id: readmeStage === 'failed' ? null : readmeStage,
+          manual_refresh_active: readmeStage === 'manual', branch: 'main', file_path: 'docs/README.md',
+          content_version: 1, fetched_at: 1234567890000,
+          markdown: '[文档](guide.md) [不安全](javascript:alert(1))\n\n|版本|\n|---|\n|v1|' },
+        metadata_fields: [], metadata_refresh_active: false, chat_gate: { allowed: false, message: '不可用' },
+      }) });
+    }
+    if (path.endsWith('/repo-1/readme/refresh')) {
+      expect(route.request().postDataJSON().idempotency_key).toBeTruthy();
+      readmeStage = 'manual';
+      return route.fulfill({ status: 202, json: wrap({ task_id: 'manual', status: 'queued' }) });
+    }
     if (path.endsWith('/history')) return route.fulfill({ json: wrap({ points: [] }) });
-    if (path.endsWith('/readme')) return route.fulfill({ json: wrap({ fetch_status: 'missing', markdown: null }) });
+    if (path.endsWith('/sessions')) return route.fulfill({ json: wrap({ items: [], total: 0, page: 1 }) });
     return route.fulfill({ status: 404, json: { error: { message: 'Unexpected API request: ' + path } } });
   });
   await page.goto('/');
@@ -74,4 +94,19 @@ test('采集完成后刷新当前榜单，历史榜单不显示采集面板', as
   await page.getByRole('link', { name: 'demo-project' }).click();
   await expect(page).toHaveURL(/\/project\/demo\/demo-project\?period_date=2026-12-14/);
   await expect(page.getByRole('heading', { name: 'demo/demo-project' })).toBeVisible();
+  await expect(page.getByText(/License MIT/)).toBeVisible();
+  const readme = page.getByRole('region', { name: 'README' });
+  await expect(readme.getByRole('link', { name: '文档' })).toHaveAttribute(
+    'href', 'https://github.com/demo/demo-project/blob/main/docs/guide.md'
+  );
+  await expect(readme.getByRole('link', { name: '不安全' })).toHaveCount(0);
+  const refresh = readme.getByRole('button', { name: '刷新 README' });
+  await expect(readme).toContainText('自动获取中');
+  await refresh.click();
+  await expect(readme).toContainText('手动刷新中');
+  await expect(refresh).toBeDisabled();
+  readmeStage = 'failed';
+  await expect(readme).toContainText('获取失败 · 历史缓存 v1');
+  await expect(readme.getByRole('cell', { name: 'v1' })).toBeVisible();
+  await expect(refresh).toBeEnabled();
 });

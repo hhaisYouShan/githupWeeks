@@ -1,4 +1,10 @@
 import {useEffect,useRef,useState,type ReactNode,type ButtonHTMLAttributes} from 'react';
+export function RepositoryAvatar({url,name}:{url:string|null;name:string}){
+  const [failed,setFailed]=useState<string>();
+  return url?.startsWith('https://avatars.githubusercontent.com/') && failed!==url
+    ? <img className="gw-avatar" src={url} alt="" onError={()=>setFailed(url)} />
+    : <div className="gw-avatar">{name[0]?.toUpperCase()}</div>;
+}
 export function Button({children,...props}:ButtonHTMLAttributes<HTMLButtonElement>){return <button type="button" {...props}>{children}</button>}
 export function State({kind,title,children,retry}:{kind:'loading'|'empty'|'error';title:string;children?:ReactNode;retry?:()=>void}){return <section role={kind==='error'?'alert':'status'} aria-busy={kind==='loading'}><h3>{title}</h3>{children}{retry&&<Button onClick={retry}>重试</Button>}</section>}
 export function Pagination({page,total,size=20,onChange}:{page:number;total:number;size?:number;onChange:(p:number)=>void}){const last=Math.max(1,Math.ceil(total/size));return <nav aria-label="分页"><Button disabled={page<=1} onClick={()=>onChange(page-1)}>上一页</Button><span>{page} / {last} · 共 {total} 条</span><Button disabled={page>=last} onClick={()=>onChange(page+1)}>下一页</Button></nav>}

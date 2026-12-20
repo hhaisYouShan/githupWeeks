@@ -1,0 +1,12 @@
+.gw-chat { margin: 20px 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--side); }
+.gw-chat .gw-toolbar { gap: 8px; }
+.gw-chat :is(select,label) { max-width: 100%; }
+.gw-chat select { max-width: min(100%, 24rem); }
+.gw-chat small { color: var(--muted); }
+.gw-chat textarea { min-height: 72px; margin: 12px 0 6px; resize: vertical; }
+.gw-chat .gw-send { color: white; background: var(--accent); }
+.gw-chat .gw-send:hover:not(:disabled) { color: white; filter: brightness(.9); }
+.gw-chat-log { max-height: 52vh; overflow: auto; overflow-wrap: anywhere; }
+.gw-chat-log table { display: block; overflow-x: auto; }
+.gw-chat-log .gw-question, .gw-chat-log [aria-live] p { white-space: pre-wrap; }
+.gw-chat-log .gw-question { margin-left: auto; width: fit-content; padding: 8px 14px; border-radius: 10px; background: var(--hero); }

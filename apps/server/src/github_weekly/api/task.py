@@ -20,7 +20,7 @@ from github_weekly.infrastructure.database.models import (
     WeeklySnapshots,
 )
 from github_weekly.modules.scheduler import periods, policy
-from github_weekly.modules.task import queue
+from github_weekly.modules.task import enrichment, queue
 
 from .errors import APIError
 from .schemas import (
@@ -88,7 +88,12 @@ async def list_tasks(
         )
         period = await policy.current(session, request.app.state.clock())
         gate = await policy.manual_gate(session, request.app.state.clock())
-        items = [task_projection(row, period.id if period else None, gate) for row in rows]
+        items = [
+            task_projection(
+                row, period.id if period else None, gate, await enrichment.can_retry(session, row)
+            )
+            for row in rows
+        ]
         data = Page[Task](
             items=items, total=total, page=page, page_size=20, total_pages=(total + 19) // 20
         )
@@ -240,8 +245,19 @@ async def retry_task(task_id: UUID, body: RetryRequest, request: Request) -> Env
     """重试指定失败任务。"""
     now = request.app.state.clock()
     async with ready_database(request).transaction(immediate=True) as session:
-        await periods.reconcile(session, now)
-        task = await queue.manual(session, body, now, parent=str(task_id))
+        source = await require_task(session, task_id)
+        if source.task_type in enrichment.KINDS and source.repository_id:
+            task = await enrichment.enqueue(
+                session,
+                source.repository_id,
+                source.task_type,
+                f"retry:{body.idempotency_key}",
+                now,
+                source,
+            )
+        else:
+            await periods.reconcile(session, now)
+            task = await queue.manual(session, body, now, parent=str(task_id))
         data = TaskAccepted.model_validate({"task_id": task.id, "status": task.status})
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
 
@@ -264,12 +280,19 @@ async def require_task(session: AsyncSession, task_id: UUID) -> Tasks:
 async def task_view(session: AsyncSession, task: Tasks, now: int) -> Task:
     period = await policy.current(session, now)
     return task_projection(
-        task, period.id if period else None, await policy.manual_gate(session, now)
+        task,
+        period.id if period else None,
+        await policy.manual_gate(session, now),
+        await enrichment.can_retry(session, task),
     )
 
 
-def task_projection(task: Tasks, period_id: str | None, gate: ActionGate) -> Task:
-    if not (
+def task_projection(
+    task: Tasks, period_id: str | None, gate: ActionGate, retry_project: bool = False
+) -> Task:
+    if retry_project:
+        gate = ActionGate(allowed=True, reason_code=None, message=None, confirmation_required=False)
+    elif not (
         task.task_type == "collection"
         and task.status in {"failed", "interrupted"}
         and period_id is not None

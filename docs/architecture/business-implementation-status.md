@@ -81,15 +81,15 @@ BE-01：官方周榜 HTTP 获取、HTML 解析、DEC-35 数量校验及首排名
 | BE-05 | 采集管理 / CORE | GET /collection/overview、POST /collection/run | 02～04 | 未实现业务路由 | F08-01/02/05：真实状态、手动门禁与确认 |
 | BE-06 | 任务管理及日志 / CORE | GET /tasks、/tasks/{task_id}、/tasks/{task_id}/events、/tasks/{task_id}/raw/{raw_id}；POST /tasks/{task_id}/retry | 02～04 | 未实现业务路由 | F08-03/04/06/07/09：分页、脱敏、原始数据、幂等重试 |
 | BE-07 | 项目身份归并 / CORE | GET /repositories/resolve | 04 | 部分：有效身份视图；归并服务待实现 | BE-AC-06/07：历史、收藏、会话保留；同名不同ID隔离 |
-| BE-08 | 项目资料增强 / CORE | POST /collection/metadata/retry | 02、07 | 未实现业务路由 | BE-AC-08：部分失败保留有效字段，独立重试 |
-| BE-09 | 项目详情 / CORE | GET /repositories/{repository_id} | 04、07、08 | 未实现业务路由 | F05-01/02：来源快照与最新资料分离 |
-| BE-10 | README / CORE | GET /repositories/{repository_id}/readme；POST 同路径 /refresh | 02、07 | 未实现业务路由 | BE-AC-09、DEC-82/83：缓存、版本、手动优先、失败保留 |
+| BE-08 | 项目资料增强 / CORE | POST /collection/metadata/retry | 02、07 | 已接入，16 个真实项目资料已验证 | BE-AC-08：部分失败保留有效字段，独立重试 |
+| BE-09 | 项目详情 / CORE | GET /repositories/{repository_id} | 04、07、08 | 已接入资料、README 和问答入口 | F05-01/02：来源快照与最新资料分离 |
+| BE-10 | README / CORE | GET /repositories/{repository_id}/readme；POST 同路径 /refresh | 02、07 | 已接入，自动获取、手动刷新与重启读取已验证 | BE-AC-09、DEC-82/83：缓存、版本、手动优先、失败保留 |
 | BE-11 | 历史统计与归档 / CORE | GET /repositories/{repository_id}/history、/periods、/periods/missed | 04、07 | 部分：归档查询已有 | F02、F05-09～11：有效快照统计、缺口不补零、历史不覆盖 |
 | BE-12 | 全局搜索 / CORE | GET /search | 07～09 | 未实现业务路由 | DEC-80、DB-AC-16：多词AND、等级计数、稳定分页、万条500ms端到端 |
 | BE-13 | 收藏 / CORE | GET /favorites；GET/PUT/DELETE /repositories/{repository_id}/favorite | 07、09 | 未实现业务路由 | F04、DEC-81：幂等、持久化、筛选排序、并发唯一 |
-| BE-14 | AI 中文介绍 / AI 专项 | POST /repositories/{repository_id}/introduction/regenerate、/collection/introductions/retry | 02、07、10、17 | 未实现业务路由 | BE-AC-10/11：版本保护、失败保留、异步不阻塞 |
-| BE-15 | AI 会话与上下文 / AI 专项 | /repositories/{repository_id}/sessions、/sessions/{session_id}、/sessions/{session_id}/model、/sessions/{session_id}/messages | 07、10、17 | 待专项核实 | BE-AC-12/15：项目隔离、预算、先保存问题 |
-| BE-16 | AI 生成与 SSE / AI 专项（全局事件需协调） | POST /sessions/{session_id}/messages、/sessions/{session_id}/messages/{message_id}/regenerate、/generations/{generation_id}/stop；GET /generations/{generation_id}、/generations/{generation_id}/events、/events | 02、15、17 | 契约已有，流逻辑待实现 | BE-AC-13～16：终态唯一、断线恢复、原子替换 |
+| BE-14 | AI 中文介绍 / AI 专项 | POST /repositories/{repository_id}/introduction/regenerate、/collection/introductions/retry | 02、07、10、17 | 已接入，真实模型完成 16 个项目的生成、手动刷新和失败重试验证 | BE-AC-10/11：版本保护、失败保留、异步不阻塞 |
+| BE-15 | AI 会话与上下文 / AI 专项 | /repositories/{repository_id}/sessions、/sessions/{session_id}、/sessions/{session_id}/model、/sessions/{session_id}/messages | 07、10、17 | 已接入，真实验证项目隔离、追问、来源及会话删除 | BE-AC-12/15：项目隔离、预算、先保存问题 |
+| BE-16 | AI 生成与 SSE / AI 专项 | POST /sessions/{session_id}/messages、/sessions/{session_id}/messages/{message_id}/regenerate、/generations/{generation_id}/stop；GET /generations/{generation_id}、/generations/{generation_id}/events、/events | 02、15、17 | 已接入，真实验证重连、停止、重生成和中断恢复 | BE-AC-13～16：终态唯一、断线恢复、原子替换 |
 | BE-17 | 系统及模型配置 / SYSTEM 专项 | GET /system/status；/settings/general、/settings/github、/settings/github/test、/settings/collection、/settings/models 及其 test、selection、{model_id} 子路由 | DB、密钥适配器 | 部分：系统状态已有，配置待专项核实 | F09、DEC-57/89：掩码、草稿测试、在途保护 |
 | BE-18 | 备份及导出 / DATA 专项 | GET /data/info、/backups、/backups/{backup_id}、/backups/{backup_id}/download、/data/export；POST /backups | DB、02、04 | 待专项核实 | F10-01/02、BE-AC-17：一致快照、无密钥、失败不回滚榜单 |
 | BE-19 | 恢复与维护 / DATA 专项 | POST /restores/preview、/restores；DELETE /restores/preview/{preview_id}；GET /restores/{restore_id} | 02、18、SYSTEM | 部分：维护基础已有，恢复待实现 | B01～10、BE-AC-18～21：前置备份、校验、回滚、代次隔离 |

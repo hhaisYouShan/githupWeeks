@@ -1,0 +1,4 @@
+.gw-readme { overflow-wrap: anywhere; }
+.gw-readme img { max-width: 100%; height: auto; }
+.gw-readme table { display: block; overflow-x: auto; }
+.gw-readme pre, .gw-readme table { overflow-wrap: normal; }

@@ -8,15 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.infrastructure.database.models import (
+    AiModelConfigs,
     RepositoryMetadata,
     RepositoryNames,
     RepositoryReadmes,
-    Tasks,
 )
 from github_weekly.modules.snapshot.queries import _items, periods
-from github_weekly.shared.time import new_id
+from github_weekly.modules.task import enrichment
 
-from .errors import APIError, NotImplementedAPI
+from .errors import APIError
 from .favorite import canonical_id
 from .schemas import (
     ActionGate,
@@ -176,36 +176,13 @@ async def refresh_readme(
     """手动刷新。"""
     async with ready_database(request).transaction(immediate=True) as session:
         rid = await canonical_id(session, repository_id)
-        key = f"readme:{body.idempotency_key}"
-        task = await session.scalar(select(Tasks).where(Tasks.idempotency_key == key))
-        if task is not None and task.repository_id != rid:
-            raise APIError(409, "CONFLICT", "幂等键已用于其他项目")
-        if task is None:
-            active = await session.scalar(
-                select(Tasks.id)
-                .where(
-                    Tasks.repository_id == rid,
-                    Tasks.task_type == "readme_refresh",
-                    Tasks.status.in_(("queued", "running")),
-                )
-                .limit(1)
-            )
-            if active:
-                raise APIError(409, "CONFLICT", "README 刷新任务已存在")
-            now = request.app.state.clock()
-            task = Tasks(
-                id=str(new_id()),
-                task_type="readme_refresh",
-                status="queued",
-                trigger_type="manual",
-                repository_id=rid,
-                idempotency_key=key,
-                payload_json="{}",
-                available_at=now,
-                created_at=now,
-                updated_at=now,
-            )
-            session.add(task)
+        task = await enrichment.enqueue(
+            session,
+            rid,
+            "readme_refresh",
+            f"readme:{body.idempotency_key}",
+            request.app.state.clock(),
+        )
         data = TaskAccepted.model_validate({"task_id": task.id, "status": task.status})
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
 
@@ -218,25 +195,26 @@ async def refresh_readme(
     status_code=202,
 )
 async def regenerate_introduction(
-    repository_id: UUID, body: OperationRequest
+    repository_id: UUID, body: OperationRequest, request: Request
 ) -> Envelope[TaskAccepted]:
     """重新生成介绍。"""
-    raise NotImplementedAPI()
+    async with ready_database(request).transaction(immediate=True) as session:
+        rid = await canonical_id(session, repository_id)
+        task = await enrichment.enqueue(
+            session,
+            rid,
+            "introduction_generate",
+            f"intro:{body.idempotency_key}",
+            request.app.state.clock(),
+        )
+        data = TaskAccepted.model_validate({"task_id": task.id, "status": task.status})
+    return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
 
 
 async def readme_view(session: AsyncSession, rid: str) -> Readme:
     """读取缓存，不将旧缓存误报为本次获取成功。"""
     row = await session.get(RepositoryReadmes, rid)
-    active = await session.scalar(
-        select(Tasks.id)
-        .where(
-            Tasks.repository_id == rid,
-            Tasks.task_type == "readme_refresh",
-            Tasks.status.in_(("queued", "running")),
-        )
-        .order_by(Tasks.created_at.desc())
-        .limit(1)
-    )
+    active = await enrichment.active(session, rid, "readme_refresh")
     return Readme.model_validate(
         {
             "repository_id": rid,
@@ -249,11 +227,10 @@ async def readme_view(session: AsyncSession, rid: str) -> Readme:
             "fetch_status": row.fetch_status if row else "pending",
             "fetched_at": row.fetched_at if row else None,
             "checked_at": row.checked_at if row else None,
-            "usable_for_chat": bool(
-                row and row.content and row.fetch_status not in {"not_found", "inaccessible"}
-            ),
+            "usable_for_chat": bool(row and row.content and row.fetch_status != "not_found"),
             "error_code": row.error_code if row else None,
-            "active_task_id": active,
+            "active_task_id": active.id if active else None,
+            "manual_refresh_active": bool(active and active.trigger_type != "post_collection"),
         }
     )
 
@@ -285,19 +262,30 @@ async def detail_view(session: AsyncSession, rid: UUID, day: date | None) -> Det
             .where(RepositoryMetadata.repository_id == str(rid))
             .order_by(RepositoryMetadata.field_name)
         )
+        has_model = await session.scalar(
+            select(AiModelConfigs.id).where(AiModelConfigs.enabled == 1).limit(1)
+        )
+        reason = message = None
+        if not item.full_name.strip() or not item.url.strip():
+            reason, message = "INSUFFICIENT_CONTEXT", "请刷新项目资料"
+        elif not has_model:
+            reason, message = "MODEL_NOT_CONFIGURED", "请先在设置中启用 AI 模型"
         return Detail(
             repository=item,
             source_period=period,
             aliases=aliases,
             readme=await readme_view(session, str(rid)),
+            metadata_refresh_active=bool(
+                await enrichment.active(session, str(rid), "metadata_refresh")
+            ),
             metadata_fields=[
                 MetadataField.model_validate({k: getattr(m, k) for k in MetadataField.model_fields})
                 for m in metadata
             ],
             chat_gate=ActionGate(
-                allowed=False,
-                reason_code="MODEL_NOT_CONFIGURED",
-                message="问答资格由 AI 业务模块接入",
+                allowed=reason is None,
+                reason_code=reason,
+                message=message,
                 confirmation_required=False,
             ),
         )

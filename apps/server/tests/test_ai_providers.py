@@ -32,6 +32,25 @@ async def test_generate(monkeypatch, kind, url, response):
     assert await provider.generate([{"role": "user", "content": "hello"}]) == "OK"
 
 
+@pytest.mark.parametrize(
+    "kind,response",
+    [
+        ("ollama", {"done": True, "done_reason": "length", "message": {"content": "项目用于"}}),
+        (
+            "openai_compatible",
+            {"choices": [{"finish_reason": "length", "message": {"content": "项目用于"}}]},
+        ),
+    ],
+)
+async def test_reject_truncated_content(monkeypatch, kind, response):
+    provider = HTTPProvider(ProviderConfig(kind, "http://localhost", "test"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=response))
+    monkeypatch.setattr(provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+    with pytest.raises(ProviderError) as exc:
+        await provider.generate([{"role": "user", "content": "生成介绍"}])
+    assert exc.value.code == "INCOMPLETE_RESPONSE"
+
+
 async def test_error_does_not_expose_upstream_secret(monkeypatch):
     provider = HTTPProvider(
         ProviderConfig("deepseek", "https://api.deepseek.com", "test", "secret-value")
@@ -48,3 +67,25 @@ async def test_error_does_not_expose_upstream_secret(monkeypatch):
     assert exc.value.code == "CREDENTIAL_REQUIRED"
     assert "secret-value" not in str(exc.value)
     assert "secret-value" not in repr(provider.config)
+
+
+@pytest.mark.parametrize(
+    "kind,body",
+    [
+        ("ollama", '{"message":{"content":"片段"},"done":true,"done_reason":"length"}'),
+        (
+            "deepseek",
+            'data: {"choices":[{"delta":{"content":"片段"},"finish_reason":"length"}]}\n\n'
+            "data: [DONE]",
+        ),
+    ],
+)
+async def test_stream_truncated_after_partial_output(monkeypatch, kind, body):
+    provider = HTTPProvider(ProviderConfig(kind, "http://localhost", "test"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+    monkeypatch.setattr(provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+    stream = provider.stream([{"role": "user", "content": "如何安装？"}])
+    assert await anext(stream) == "片段"
+    with pytest.raises(ProviderError) as exc:
+        await anext(stream)
+    assert exc.value.code == "INCOMPLETE_RESPONSE"

@@ -1,8 +1,8 @@
 # GitHub Weekly API V1 对接契约
 
-> **临时验收规则（2026-12-19，BE-01～BE-04）**：正式规则仍为北京时间周一 09:00 至周六 00:00 前；本次验收临时延长至周日 00:00 前（左闭右开）。周六允许手动采集；周一自动触发、重试预算、并发、在途跨截止提交等规则不变。涉及截止的 DEC-14/21/23/48、AC-R04/R05、AC-FINAL-01 及页面提示，验收期间将周五最后一刻/周六截止分别替换为周六最后一刻/周日截止。PROJECT-CTRL 确认验收结束后恢复正式规则。已决算历史周期不重开；当前 pending 周期启动/调度时同步截止。已豁免或漏采的验收库使用独立新测试数据目录，不删除原库。设置接口仍为 501，正式 Saturday 类型契约暂保留，验收不涉及设置接口。
+> **临时验收规则（2026-12-19，BE-01～BE-04）**：正式规则仍为北京时间周一 09:00 至周六 00:00 前；本次验收临时延长至周日 00:00 前（左闭右开）。周六允许手动采集；周一自动触发、重试预算、并发、在途跨截止提交等规则不变。涉及截止的 DEC-14/21/23/48、AC-R04/R05、AC-FINAL-01 及页面提示，验收期间将周五最后一刻/周六截止分别替换为周六最后一刻/周日截止。PROJECT-CTRL 确认验收结束后恢复正式规则。已决算历史周期不重开；当前 pending 周期启动/调度时同步截止。已豁免或漏采的验收库使用独立新测试数据目录，不删除原库。设置接口保留正式截止日 `deadline_weekday`，当前生效日由 `effective_deadline_weekday` 返回。
 
-状态：契约代码已提交，业务未实现；所有 V1 业务路由明确返回 HTTP 501，不返回虚假成功。运行验收待执行。前端可依据 OpenAPI 或下列字段表构建 Mock。路径前缀 /api/v1，基础存活接口仍为 /api/system/health。
+V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。共 61 个 V1 操作，其中 10 个备份、导出及恢复接口仍直接返回 501。GitHub 配置、采集规则、周榜采集、项目资料、README 刷新、中文介绍和项目问答已接入。
 
 ## 公共约定
 
@@ -10,8 +10,10 @@
 - 错误：{ "error": { "code": "...", "message": "...", "details": {} }, "data_epoch": null 或 UUID }。400 业务输入错误，404 不存在，409 冲突/确认/版本过期，422 参数错误，429 限流，501 尚未实现，503 维护。建议业务码 COLLECTION_WINDOW_CLOSED、COLLECTION_ALREADY_SUCCEEDED、COLLECTION_CONFIRM_REQUIRED、MODEL_IN_USE、MODEL_REQUIRED、CHAT_BUSY、CONTEXT_TOO_LARGE、REVISION_CONFLICT、IDENTITY_AMBIGUOUS、MAINTENANCE、DATA_EPOCH_CHANGED、RESTORE_INVALID、NOT_IMPLEMENTED。具体业务码待业务实现验证。
 - 页码从1开始，普通列表20条，返回实际有效页码；日志100条按ID升序 after_id；消息50条按 sequence_no 升序返回，before_sequence 向上加载。周榜、归档、历史、README 不分页。language=unknown 表示未知语言，省略表示全部。
 - 异步创建 202 表示已持久化受理而非成功；idempotency_key 重试复用；前端通过任务/生成状态查询。恢复成功清缓存并按新 data_epoch 丢弃旧响应。
-- 密钥仅写入请求，响应仅掩码及是否配置；keep/replace/clear 明确区分，测试草稿不保存。模型通用兼容协议保留 PRD 范围，实际适配待实现。
-- SSE GET 使用 Last-Event-ID，事件类型 snapshot/delta/status/terminal/reset/heartbeat；id 为不透明字符串，data 为 EventData JSON（见下）。重连先获取权威 snapshot，增量只追加未重复事件，reset 清旧增量并重读；断开不停止任务。terminal 后查询最终持久化结果；心跳不产生业务通知。事件重放能力待实现，不能假设无限保留。
+- 密钥仅写入请求，响应仅掩码及是否配置；keep/replace/clear 明确区分，测试草稿不保存。本机 Ollama 已实测，云端模型未实测。
+- 问答发送或重生成返回 202 后，使用生成 ID 订阅事件。相同请求重试复用幂等键，同一时间只允许生成一条回答。重新生成仅针对最后一条助手消息，成功后替换原回答。
+- SSE 数据使用 EventData。重连可携带 Last-Event-ID，每次连接从当前 snapshot 恢复，不回放历史片段。生成流的 delta 包含新增文本和已保存全文 partial_content，按全文替换显示即可。terminal 包含最终 generation。断开连接不停止生成，删除会话后在途订阅收到 reset。
+- 全局 /events 从连接时的状态开始推送新任务事件 status。等待期间发送 heartbeat，心跳不触发业务通知。
 - ZIP 上传 multipart 字段 file；下载备份 application/zip，导出 JSON/CSV 按 format，Content-Disposition 文件名；错误仍 JSON。预览 ID 与数据代次绑定，确认覆盖后才恢复。
 
 ## 路由清单
@@ -34,6 +36,7 @@
 | repository | POST | `/repositories/{repository_id}/readme/refresh` | repository_id: UUID, body: OperationRequest | TaskAccepted (202) | 手动刷新 |
 | repository | POST | `/repositories/{repository_id}/introduction/regenerate` | repository_id: UUID, body: OperationRequest | TaskAccepted (202) | 重新生成介绍 |
 | collection | GET | `/collection/overview` | 无 | CollectionOverview (200) | 采集管理概览 |
+| collection | GET | `/collection/live-preview` | 无 | LiveTrendingPreview (200) | 只读实时预览，返回 fetched_at、source_url 和 items，不写历史快照 |
 | collection | POST | `/collection/run` | body: ManualCollection | TaskAccepted (202) | 手动采集或确认替换在途 |
 | task | GET | `/tasks` | page: PageNumber = 1, task_type: TaskType \| None = None, status: TaskStatus \| None = None, period_id: UUID \| None = None, repository_id: UUID \| None = None | Page[Task] (200) | 任务分页 |
 | task | GET | `/tasks/{task_id}` | task_id: UUID | TaskDetail (200) | 任务详情 |
@@ -131,6 +134,7 @@ generation_status:IntroStatus
 stale:bool
 generated_at:int|null
 error_code:str|null
+active_task_id:UUID|null
 ```
 
 ### Repository
@@ -146,6 +150,7 @@ avatar_url:str|null
 description:str|null
 language:str|null
 license:str|null
+topics:list[str]
 availability:Literal['unknown','available','inaccessible','deleted']
 metadata_updated_at:int|null
 introduction:Introduction
@@ -239,6 +244,7 @@ checked_at:int|null
 usable_for_chat:bool
 error_code:str|null
 active_task_id:UUID|null
+manual_refresh_active:bool
 ```
 
 ### Detail
@@ -249,6 +255,7 @@ source_period:Period|null
 aliases:list[str]
 readme:Readme
 metadata_fields:list[MetadataField]
+metadata_refresh_active:bool
 chat_gate:ActionGate
 ```
 
@@ -462,6 +469,8 @@ revision:int
 
 ### GithubUpdate
 
+`revision` 必须为整数，旧版本返回 409。`replace` 必须提供非空 Token，`keep` 和 `clear` 不接受新 Token。读取接口只返回配置状态、固定掩码和版本。
+
 ```text
 revision:int
 token_action:Literal['keep','replace','clear']
@@ -469,6 +478,8 @@ token:SecretStr|null=None
 ```
 
 ### GithubTest
+
+`use_saved_token` 必须为布尔值。为真时只使用已存凭证，不能同时传草稿。为假时使用当前草稿，不传 Token 则匿名访问。测试不保存配置。用 `draft_id` 关联当前草稿，凭证错误、限流和网络故障通过 `ConnectionResult` 返回。
 
 ```text
 token:SecretStr|null=None
@@ -490,11 +501,14 @@ rate_limit_reset_at:int|null
 
 ### CollectionSettings
 
+只读规则使用北京时间。正式截止为周六，临时验收时生效截止为周日，均不含截止时刻。`next_scheduled_at` 为下一次周一 09:00 的 UTC 毫秒时间戳，与采集概览共用计算逻辑，不含重试。
+
 ```text
 timezone:Literal['Asia/Shanghai']
 scheduled_weekday:Literal['Monday']
 scheduled_time:Literal['09:00']
 deadline_weekday:Literal['Saturday']
+effective_deadline_weekday:Literal['Saturday','Sunday']
 deadline_time:Literal['00:00']
 retry_minutes:list[int]
 next_scheduled_at:int|null
@@ -742,4 +756,12 @@ generation:Generation|null
 
 ## 前端对接
 
-启动后访问 /docs 和 /openapi.json。生成 TypeScript 客户端前须先运行契约测试；当前没有已生成且验证的客户端。不要将 501 当作空数据或成功，Mock 仅在前端明确的开发模式使用。
+周榜和详情的 `introduction.active_task_id` 非空时可轮询更新。未配置模型时保留自动任务，返回 `MODEL_NOT_CONFIGURED` 和空的 `active_task_id`。首次选择可用模型后自动继续。优先展示已有中文介绍，缺失时回退到项目原文。`stale` 表示生成后资料有变化，可手动重新生成。
+
+介绍批量重试只处理各项目最近失败或中断的介绍任务。单项重新生成和批量重试都不触发周榜采集。
+
+详情有 `metadata_refresh_active` 或 README 的 `active_task_id` 时可轮询更新。自动获取期间允许手动刷新，`manual_refresh_active` 为真时禁用重复刷新。正文未变只更新 `checked_at`，获取失败保留旧正文和 `fetched_at`。
+
+资料概览按项目的最新任务计数。部分成功的任务状态为 `failed`，错误码为 `METADATA_PARTIAL`，单独计入 `partial`。批量重试省略 `task_ids` 时处理所有最近失败、中断或部分成功的资料任务，指定列表时只处理其中仍可重试的任务。
+
+启动后可通过 `/docs` 和 `/openapi.json` 核对接口。`make api-generate` 从实际路由生成前端类型，HTTP 501 应展示未实现状态。

@@ -26,9 +26,13 @@ from github_weekly.infrastructure.database.initialize import initialize_database
 from github_weekly.infrastructure.logging.config import configure_logging
 from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
+from github_weekly.modules.ai_chat import generation
+from github_weekly.modules.ai_introduction import service as introductions
 from github_weekly.modules.scheduler import periods, policy
+from github_weekly.modules.settings.github_service import SettingsService
+from github_weekly.modules.settings.model_service import ModelService
 from github_weekly.modules.system.router import router
-from github_weekly.modules.task import execute_collection, queue
+from github_weekly.modules.task import enrichment, execute_collection, queue
 from github_weekly.shared.time import utc_ms
 
 logger = structlog.get_logger(__name__)
@@ -75,7 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         prepare_directories(root)
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
-        worker: asyncio.Task[None] | None = None
+        workers: list[asyncio.Task[None]] = []
         database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
@@ -104,6 +108,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 try:
                     async with database.transaction(immediate=True) as session:
                         await periods.schedule(session, app.state.clock(), "startup")
+                        await enrichment.recover(session, utc_ms())
+                        await introductions.recover(session, utc_ms())
+                        await generation.recover(session)
                 except Exception as exc:
                     app.state.runtime.enter_maintenance("DATABASE_RECOVERY_REQUIRED")
                     logger.error(
@@ -114,16 +121,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                 else:
                     app.state.runtime.ready = True
-                    worker = asyncio.create_task(collection_loop(app, database))
+                    workers.append(asyncio.create_task(collection_loop(app, database)))
+                    models = ModelService(database, app.state.secrets)
+                    app.state.chat = generation.ChatService(database, models)
+                    workers.append(
+                        asyncio.create_task(
+                            introductions.worker(database, models, app.state.runtime)
+                        )
+                    )
+                    settings = SettingsService(database, app.state.secrets)
+                    for manual in (False, True):
+                        workers.append(
+                            asyncio.create_task(
+                                enrichment.worker(
+                                    database, settings, app.state.runtime, manual=manual
+                                )
+                            )
+                        )
             yield
         finally:
             app.state.runtime.ready = False
-            if worker is not None:
+            for worker in workers:
                 worker.cancel()
-                await asyncio.gather(worker, return_exceptions=True)
+            await asyncio.gather(*workers, return_exceptions=True)
             logger.info("system.stopped", module="system", message="基础服务停止")
             try:
                 if database is not None:
+                    if hasattr(app.state, "chat"):
+                        await app.state.chat.shutdown()
                     await database.close()
                 app.state.database = None
             finally:

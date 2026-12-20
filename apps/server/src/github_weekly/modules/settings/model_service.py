@@ -4,10 +4,11 @@ import asyncio
 import json
 import math
 from time import monotonic, time
+from typing import cast
 from uuid import UUID, uuid4
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.api.errors import APIError
@@ -20,17 +21,18 @@ from github_weekly.api.schemas import (
     ModelSelection,
     ModelTest,
     ModelUpdate,
+    Provider,
 )
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import (
     AiModelConfigs,
     AppSettings,
     ChatGenerations,
-    RepositoryIntroductions,
+    Tasks,
 )
 from github_weekly.infrastructure.security.secrets import SecretStore
 
-from .providers import ProviderConfig, ProviderError, create_provider
+from .providers import AIProvider, ProviderConfig, ProviderError, create_provider
 
 logger = structlog.get_logger(__name__)
 
@@ -66,10 +68,11 @@ class ModelService:
             .limit(1)
         )
         intro = await session.scalar(
-            select(RepositoryIntroductions.repository_id)
+            select(Tasks.id)
             .where(
-                RepositoryIntroductions.model_config_id == model_id,
-                RepositoryIntroductions.generation_status == "running",
+                Tasks.task_type == "introduction_generate",
+                Tasks.status == "running",
+                func.json_extract(Tasks.payload_json, "$.model_config_id") == model_id,
             )
             .limit(1)
         )
@@ -110,17 +113,32 @@ class ModelService:
 
     async def get_selection(self) -> ModelSelection:
         async with self.database.transaction() as session:
-            default = await session.get(AppSettings, "default_chat_model_id")
-            intro = await session.get(AppSettings, "introduction_model_id")
-            return ModelSelection.model_validate(
-                {
-                    "default_chat_model_id": json.loads(default.value_json) if default else None,
-                    "introduction_model_id": json.loads(intro.value_json) if intro else None,
-                    "revision": max(
-                        default.revision if default else 0, intro.revision if intro else 0
-                    ),
-                }
+            return await self._selection(session)
+
+    @staticmethod
+    async def introduction_model(session: AsyncSession) -> AiModelConfigs | None:
+        selection = await ModelService._selection(session)
+        model_id = selection.introduction_model_id or selection.default_chat_model_id
+        model = await session.get(AiModelConfigs, str(model_id)) if model_id else None
+        return model if model and model.enabled else None
+
+    async def provider_for(self, model: AiModelConfigs, *, chat: bool = False) -> AIProvider:
+        key = await self._key(model.secret_ref)
+        if model.secret_ref and not key:
+            raise APIError(409, "CREDENTIAL_REQUIRED", "请重新配置模型凭证")
+        parameters = json.loads(model.parameters_json)
+        if chat and model.provider == "ollama":
+            parameters.setdefault("num_ctx", 4096)
+        return create_provider(
+            ProviderConfig(
+                provider=cast(Provider, model.provider),
+                base_url=model.base_url,
+                model_name=model.model_name,
+                api_key=key,
+                timeout=parameters.get("timeout", 60),
+                parameters={"temperature": 0.2, **parameters},
             )
+        )
 
     async def test_model(self, body: ModelTest) -> ConnectionResult:
         draft = body.draft

@@ -1,5 +1,5 @@
 import {request} from './http';
-import type {Weekly,Archive,Page,SearchItem,Repository,FavoriteState,Detail,History,Readme} from './contracts';
+import type {Weekly,Archive,Page,SearchItem,Repository,FavoriteState,Detail,History,TaskAccepted} from './contracts';
 
 export interface WeeklyFilters {
  appearance?: 'all' | 'first' | 'continuous' | 'again';
@@ -16,5 +16,6 @@ export const weeklyService={
  favorite:(id:string,enabled:boolean)=>request<FavoriteState>('/repositories/'+encodeURIComponent(id)+'/favorite',{method:enabled?'PUT':'DELETE'}),
  resolve:(owner:string,name:string,signal?:AbortSignal,period_date?:string)=>request<Detail>('/repositories/resolve',{query:{owner,name,period_date},signal}),
  history:(id:string,signal?:AbortSignal)=>request<History>('/repositories/'+encodeURIComponent(id)+'/history',{signal}),
- readme:(id:string,signal?:AbortSignal)=>request<Readme>('/repositories/'+encodeURIComponent(id)+'/readme',{signal}),
+ refreshReadme:(id:string)=>request<TaskAccepted>('/repositories/'+encodeURIComponent(id)+'/readme/refresh',{method:'POST',body:{idempotency_key:crypto.randomUUID()}}),
+ regenerateIntroduction:(id:string)=>request<TaskAccepted>('/repositories/'+encodeURIComponent(id)+'/introduction/regenerate',{method:'POST',body:{idempotency_key:crypto.randomUUID()}}),
 };

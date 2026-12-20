@@ -23,9 +23,9 @@ from github_weekly.modules.collection.parser import (
 )
 from github_weekly.modules.scheduler import periods, policy
 from github_weekly.modules.snapshot.queries import current_period
-from github_weekly.modules.task import queue
+from github_weekly.modules.task import enrichment, queue
 
-from .errors import APIError, NotImplementedAPI
+from .errors import APIError
 from .schemas import (
     BatchAccepted,
     BatchRetry,
@@ -74,17 +74,20 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
         counts = {}
         for kind in ("metadata_refresh", "introduction_generate"):
             rows = await session.execute(
-                select(Tasks.status, func.count())
-                .where(Tasks.task_type == kind)
-                .group_by(Tasks.status)
+                select(Tasks.status, Tasks.error_code, func.count())
+                .where(Tasks.id.in_(enrichment.latest(kind)))
+                .group_by(Tasks.status, Tasks.error_code)
             )
-            values = dict(rows.all())
+            values: dict[str, int] = {}
+            for status, code, count in rows:
+                key = "partial" if code == "METADATA_PARTIAL" else status
+                values[key] = values.get(key, 0) + count
             counts[kind] = WorkCounts(
                 queued=values.get("queued", 0),
                 running=values.get("running", 0),
                 succeeded=values.get("succeeded", 0),
                 failed=values.get("failed", 0) + values.get("interrupted", 0),
-                partial=0,
+                partial=values.get("partial", 0),
             )
         period_id = str(period.id) if period else None
         data = CollectionOverview(
@@ -135,9 +138,9 @@ async def run_collection(body: ManualCollection, request: Request) -> Envelope[T
     response_model=Envelope[BatchAccepted],
     status_code=202,
 )
-async def retry_metadata(body: BatchRetry) -> Envelope[BatchAccepted]:
+async def retry_metadata(body: BatchRetry, request: Request) -> Envelope[BatchAccepted]:
     """批量重试失败资料。"""
-    raise NotImplementedAPI()
+    return await retry_batch(request, body, "metadata_refresh")
 
 
 @router.post(
@@ -147,9 +150,19 @@ async def retry_metadata(body: BatchRetry) -> Envelope[BatchAccepted]:
     response_model=Envelope[BatchAccepted],
     status_code=202,
 )
-async def retry_introductions(body: BatchRetry) -> Envelope[BatchAccepted]:
+async def retry_introductions(body: BatchRetry, request: Request) -> Envelope[BatchAccepted]:
     """批量重试失败介绍。"""
-    raise NotImplementedAPI()
+    return await retry_batch(request, body, "introduction_generate")
+
+
+async def retry_batch(request: Request, body: BatchRetry, kind: str) -> Envelope[BatchAccepted]:
+    async with ready_database(request).transaction(immediate=True) as session:
+        ids = await enrichment.retry_batch(
+            session, kind, body.idempotency_key, body.task_ids, request.app.state.clock()
+        )
+    return Envelope(
+        data=BatchAccepted(task_ids=ids), data_epoch=request.app.state.runtime.data_epoch
+    )
 
 
 class LiveTrendingPreview(BaseModel):

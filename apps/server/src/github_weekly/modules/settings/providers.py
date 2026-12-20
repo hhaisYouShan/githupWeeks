@@ -89,11 +89,20 @@ class HTTPProvider:
                 response = await client.post(self._url(), json=self._payload(messages, False))
                 self._check(response)
                 data = response.json()
-                result = (
-                    data["message"]["content"]
-                    if self.config.provider == "ollama"
-                    else data["choices"][0]["message"]["content"]
-                )
+                if not isinstance(data, dict):
+                    raise ValueError()
+                if self.config.provider == "ollama":
+                    if data.get("done") is False or data.get("done_reason", "stop") != "stop":
+                        raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
+                    result = data["message"]["content"]
+                else:
+                    choice = data["choices"][0]
+                    if (
+                        not isinstance(choice, dict)
+                        or choice.get("finish_reason", "stop") != "stop"
+                    ):
+                        raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
+                    result = choice["message"]["content"]
                 if not isinstance(result, str):
                     raise ValueError()
                 return result
@@ -106,7 +115,8 @@ class HTTPProvider:
         import json
 
         try:
-            async with asyncio.timeout(self.config.timeout), self._client() as client:
+            # 仅限制首个响应和相邻片段间隔，持续有输出时不因总时长中断。
+            async with self._client() as client:
                 async with client.stream(
                     "POST", self._url(), json=self._payload(messages, True)
                 ) as response:
@@ -119,24 +129,34 @@ class HTTPProvider:
                             if data.get("error"):
                                 raise ValueError()
                             content = data.get("message", {}).get("content", "")
+                            if not isinstance(content, str):
+                                raise ValueError()
                             if content:
                                 yield content
                             if data.get("done"):
+                                if data.get("done_reason", "stop") != "stop":
+                                    raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
                                 return
                         elif line.startswith("data:"):
                             payload = line[5:].strip()
                             if payload == "[DONE]":
                                 return
                             data = json.loads(payload)
+                            if data.get("error"):
+                                raise ValueError()
                             choices = data.get("choices", [])
                             if choices:
                                 content = choices[0].get("delta", {}).get("content")
+                                if content is not None and not isinstance(content, str):
+                                    raise ValueError()
                                 if content:
                                     yield content
+                                if choices[0].get("finish_reason") not in (None, "stop"):
+                                    raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
                     raise ProviderError("UPSTREAM_UNAVAILABLE", "模型流意外中断")
         except (httpx.TimeoutException, TimeoutError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
 
     async def test_connection(self) -> None:

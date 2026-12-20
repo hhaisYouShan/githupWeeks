@@ -20,7 +20,11 @@ export function subscribeGeneration(id:string,onEvent:(kind:string,data:EventDat
  const source=new EventSource('/api/v1'+generation(id)+'/events');
  for(const kind of ['snapshot','delta','status','terminal','reset','heartbeat']){
   source.addEventListener(kind,(event:MessageEvent<string>)=>{
-   try{const data:EventData=JSON.parse(event.data);onEvent(kind,data);if(kind==='terminal')source.close();}catch{onError();}
+   try{
+    const data:EventData=JSON.parse(event.data);
+    if(kind==='terminal'||(kind==='reset'&&data.status==='deleted'))source.close();
+    onEvent(kind,data);
+   }catch{onError();}
   });
  }
  source.onerror=onError;

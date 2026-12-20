@@ -1,7 +1,9 @@
 """读取不可变的周榜指标和最终项目身份，不触发采集或资料更新。"""
 
+import json
 from collections import Counter
 from datetime import date
+from hashlib import sha256
 from typing import Literal
 from uuid import UUID
 
@@ -55,6 +57,10 @@ async def current_period(session: AsyncSession, now: int) -> Period | None:
 def _repository(row: RowMapping, day: date) -> Repository:
     """DEC-39/79：展示最新身份和已有资料，排名及三项数值始终来自指定快照。"""
     count, streak = row["appearances"], row["streak"]
+    description = (
+        row["description"] if row["description"] is not None else row["original_description"]
+    )
+    description_hash = sha256((description or "").encode()).hexdigest()
     return Repository(
         id=row["effective_repository_id"],
         github_repository_id=row["github_repository_id"],
@@ -63,18 +69,26 @@ def _repository(row: RowMapping, day: date) -> Repository:
         full_name=row["current_full_name"],
         url=row["current_url"],
         avatar_url=row["avatar_url"],
-        description=row["original_description"],
-        language=row["original_language"],
+        description=description,
+        language=row["language"] or row["original_language"],
         license=row["license"],
+        topics=json.loads(row["topics"] or "[]"),
         availability=row["availability_status"],
         metadata_updated_at=row["observed_at"],
         introduction=Introduction(
             content=row["content"],
             content_version=row["content_version"] or 0,
             generation_status=row["generation_status"] or "pending",
-            stale=bool(row["content"] and row["source_readme_hash"] != row["content_hash"]),
+            stale=bool(
+                row["content"]
+                and (
+                    row["source_readme_hash"] != row["content_hash"]
+                    or row["source_description_hash"] not in (None, description_hash)
+                )
+            ),
             generated_at=row["generated_at"],
-            error_code=row["error_code"],
+            error_code=row["error_code"] if row["configured"] else "MODEL_NOT_CONFIGURED",
+            active_task_id=row["intro_task_id"] if row["configured"] else None,
         ),
         metrics=Metrics(
             rank=row["original_rank"],
@@ -114,6 +128,11 @@ async def _items(session: AsyncSession, snapshot_id: UUID, day: date) -> list[Re
                 FROM sightings GROUP BY effective_repository_id
             ), metadata AS (
                 SELECT repository_id, MAX(value_observed_at) AS observed_at,
+                       MAX(CASE WHEN field_name = 'topics' THEN value_json END) AS topics,
+                       MAX(CASE WHEN field_name = 'description'
+                                THEN json_extract(value_json, '$') END) AS description,
+                       MAX(CASE WHEN field_name = 'language'
+                                THEN json_extract(value_json, '$') END) AS language,
                        MAX(CASE WHEN field_name = 'avatar_url'
                                 THEN json_extract(value_json, '$') END) AS avatar_url,
                        MAX(CASE WHEN field_name = 'license'
@@ -122,9 +141,19 @@ async def _items(session: AsyncSession, snapshot_id: UUID, day: date) -> list[Re
             )
             SELECT i.*, r.github_repository_id, r.current_owner, r.current_name,
                    r.current_full_name, r.current_url, r.availability_status,
-                   m.observed_at, m.avatar_url, m.license, f.created_at AS favorited_at,
+                   m.observed_at, m.avatar_url, m.license, m.topics, m.description, m.language,
+                   f.created_at AS favorited_at,
                    a.content, a.content_version, a.generation_status, a.generated_at,
-                   a.error_code, a.source_readme_hash, d.content_hash, v.appearances, v.streak
+                   a.error_code, a.source_readme_hash, a.source_description_hash,
+                   CASE WHEN d.fetch_status != 'not_found' THEN d.content_hash END AS content_hash,
+                   EXISTS (SELECT 1 FROM app_settings s
+                           JOIN ai_model_configs c ON c.id = json_extract(s.value_json, '$')
+                           WHERE s.key IN ('introduction_model_id', 'default_chat_model_id')
+                             AND c.enabled = 1) AS configured,
+                   (SELECT t.id FROM tasks t WHERE t.repository_id = r.id
+                    AND t.task_type = 'introduction_generate' AND t.status IN ('queued','running')
+                    ORDER BY t.priority DESC, t.created_at LIMIT 1) AS intro_task_id,
+                   v.appearances, v.streak
             FROM effective_snapshot_items i
             JOIN stats v USING (effective_repository_id)
             JOIN repositories r ON r.id = i.effective_repository_id

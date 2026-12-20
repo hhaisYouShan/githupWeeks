@@ -121,6 +121,7 @@ class Introduction(Contract):
     stale: bool
     generated_at: int | None
     error_code: str | None
+    active_task_id: UUID | None
 
 
 class Repository(Contract):
@@ -136,6 +137,7 @@ class Repository(Contract):
     description: str | None
     language: str | None
     license: str | None
+    topics: list[str]
     availability: Literal["unknown", "available", "inaccessible", "deleted"]
     metadata_updated_at: int | None
     introduction: Introduction
@@ -229,6 +231,7 @@ class Readme(Contract):
     usable_for_chat: bool
     error_code: str | None
     active_task_id: UUID | None
+    manual_refresh_active: bool
 
 
 class Detail(Contract):
@@ -239,6 +242,7 @@ class Detail(Contract):
     aliases: list[str]
     readme: Readme
     metadata_fields: list[MetadataField]
+    metadata_refresh_active: bool
     chat_gate: ActionGate
 
 
