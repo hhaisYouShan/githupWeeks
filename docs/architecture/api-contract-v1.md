@@ -1,8 +1,11 @@
 # GitHub Weekly API V1 对接契约
 
+> **2026-12-20 受控需求修订（已确认）**：F10/P07-05 简化为数据管理：数据库信息、导出一致性备份、导入覆盖恢复。取消独立备份列表、详情、下载记录、自动周期备份及保留策略、独立预检/取消/进度接口；JSON/CSV 榜单导出移出一期。恢复前内部保护、完整性校验、失败回滚、崩溃恢复、密钥隔离及 B01～B10 保留。数据库升级前内部安全保护不属于用户自动备份功能。保留原需求编号，F10-02 改为数据库信息（复用 F09-09）；原独立预览改为本地文件选择与覆盖确认，服务端在导入请求内完成校验。目标 API 为 GET /api/v1/system/database、GET /api/v1/backup/export、POST /api/v1/backup/restore；后者 multipart file + confirm=true，成功验证后返回 200，失败返回统一错误；恢复期间复用系统状态及维护门禁，不新增进度 API。现有代码与历史测试记录不因文档修订而改变；旧范围描述如有冲突以本修订为准。
+
+
 > **临时验收规则（2026-12-19，BE-01～BE-04）**：正式规则仍为北京时间周一 09:00 至周六 00:00 前；本次验收临时延长至周日 00:00 前（左闭右开）。周六允许手动采集；周一自动触发、重试预算、并发、在途跨截止提交等规则不变。涉及截止的 DEC-14/21/23/48、AC-R04/R05、AC-FINAL-01 及页面提示，验收期间将周五最后一刻/周六截止分别替换为周六最后一刻/周日截止。PROJECT-CTRL 确认验收结束后恢复正式规则。已决算历史周期不重开；当前 pending 周期启动/调度时同步截止。已豁免或漏采的验收库使用独立新测试数据目录，不删除原库。设置接口保留正式截止日 `deadline_weekday`，当前生效日由 `effective_deadline_weekday` 返回。
 
-V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。共 61 个 V1 操作，其中 10 个备份、导出及恢复接口仍直接返回 501。GitHub 配置、采集规则、周榜采集、项目资料、README 刷新、中文介绍和项目问答已接入。
+V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。现有代码共 61 个 V1 操作，其中旧数据管理 10 个仍返回 501；修订后目标为 54 个操作，新增目标数据管理接口 3 个尚待实现。GitHub 配置、采集规则、周榜采集、项目资料、README 刷新、中文介绍和项目问答已接入。
 
 ## 公共约定
 
@@ -14,7 +17,7 @@ V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。共 61 个
 - 问答发送或重生成返回 202 后，使用生成 ID 订阅事件。相同请求重试复用幂等键，同一时间只允许生成一条回答。重新生成仅针对最后一条助手消息，成功后替换原回答。
 - SSE 数据使用 EventData。重连可携带 Last-Event-ID，每次连接从当前 snapshot 恢复，不回放历史片段。生成流的 delta 包含新增文本和已保存全文 partial_content，按全文替换显示即可。terminal 包含最终 generation。断开连接不停止生成，删除会话后在途订阅收到 reset。
 - 全局 /events 从连接时的状态开始推送新任务事件 status。等待期间发送 heartbeat，心跳不触发业务通知。
-- ZIP 上传 multipart 字段 file；下载备份 application/zip，导出 JSON/CSV 按 format，Content-Disposition 文件名；错误仍 JSON。预览 ID 与数据代次绑定，确认覆盖后才恢复。
+- ZIP 上传 multipart 字段 file 与 confirm=true；下载 application/zip，Content-Disposition 文件名；错误仍 JSON。服务端校验后才允许覆盖。
 
 ## 路由清单
 
@@ -69,16 +72,9 @@ V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。共 61 个
 | chat | POST | `/sessions/{session_id}/messages/{message_id}/regenerate` | session_id: UUID, message_id: UUID, body: OperationRequest | Generation (202) | 最后回答重新生成 |
 | chat | GET | `/generations/{generation_id}` | generation_id: UUID | Generation (200) | 恢复已保存部分及生成状态 |
 | chat | POST | `/generations/{generation_id}/stop` | generation_id: UUID | Generation (200) | 停止与完成竞争 |
-| backup | GET | `/data/info` | 无 | DatabaseInfo (200) | 数据库信息 |
-| backup | GET | `/backups` | page: PageNumber = 1 | Page[Backup] (200) | 备份记录 |
-| backup | POST | `/backups` | body: OperationRequest | TaskAccepted (202) | 创建备份任务 |
-| backup | GET | `/backups/{backup_id}` | backup_id: UUID | Backup (200) | 备份状态 |
-| backup | GET | `/backups/{backup_id}/download` | backup_id: UUID | binary (200) | 下载 ZIP |
-| backup | GET | `/data/export` | format: Literal['json','csv'] = 'json' | binary (200) | 导出允许字段 |
-| backup | POST | `/restores/preview` | file: Annotated[UploadFile, File()] | RestorePreview (200) | 上传 ZIP 校验预览 |
-| backup | DELETE | `/restores/preview/{preview_id}` | preview_id: UUID | Deleted (200) | 取消预览 |
-| backup | POST | `/restores` | body: RestoreRequest | RestoreStatus (202) | 确认覆盖恢复 |
-| backup | GET | `/restores/{restore_id}` | restore_id: UUID | RestoreStatus (200) | 恢复进度 |
+| backup | GET | `/system/database` | 无 | DatabaseInfo (200) | 数据库信息 |
+| backup | GET | `/backup/export` | 无 | binary application/zip (200) | 下载一致性备份 |
+| backup | POST | `/backup/restore` | multipart file, confirm=true | 恢复结果及新 data_epoch (200) | 校验、保护、覆盖及验证 |
 | events | GET | `/events` | last_event_id: Annotated[str \| None, Header()] = None | sse (200) | 全局状态事件 |
 | events | GET | `/generations/{generation_id}/events` | generation_id: UUID, last_event_id: Annotated[str \| None, Header()] = None | sse (200) | 生成流及断线恢复 |
 

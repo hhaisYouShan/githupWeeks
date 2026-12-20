@@ -1,5 +1,8 @@
 # GitHub Weekly 数据库详细设计 V1.0
 
+> **2026-12-20 受控需求修订（已确认）**：F10/P07-05 简化为数据管理：数据库信息、导出一致性备份、导入覆盖恢复。取消独立备份列表、详情、下载记录、自动周期备份及保留策略、独立预检/取消/进度接口；JSON/CSV 榜单导出移出一期。恢复前内部保护、完整性校验、失败回滚、崩溃恢复、密钥隔离及 B01～B10 保留。数据库升级前内部安全保护不属于用户自动备份功能。保留原需求编号，F10-02 改为数据库信息（复用 F09-09）；原独立预览改为本地文件选择与覆盖确认，服务端在导入请求内完成校验。目标 API 为 GET /api/v1/system/database、GET /api/v1/backup/export、POST /api/v1/backup/restore；后者 multipart file + confirm=true，成功验证后返回 200，失败返回统一错误；恢复期间复用系统状态及维护门禁，不新增进度 API。现有代码与历史测试记录不因文档修订而改变；旧范围描述如有冲突以本修订为准。
+
+
 > **临时验收规则（2026-12-19，BE-01～BE-04）**：正式规则仍为北京时间周一 09:00 至周六 00:00 前；本次验收临时延长至周日 00:00 前（左闭右开）。周六允许手动采集；周一自动触发、重试预算、并发、在途跨截止提交等规则不变。涉及截止的 DEC-14/21/23/48、AC-R04/R05、AC-FINAL-01 及页面提示，验收期间将周五最后一刻/周六截止分别替换为周六最后一刻/周日截止。PROJECT-CTRL 确认验收结束后恢复正式规则。已决算历史周期不重开；当前 pending 周期启动/调度时同步截止。已豁免或漏采的验收库使用独立新测试数据目录，不删除原库。设置接口仍为 501，正式 Saturday 类型契约暂保留，验收不涉及设置接口。
 
 状态：总体方案已由用户确认；详细设计为开发基线，待实际迁移和 正式开发测试验证。
@@ -118,7 +121,7 @@
 
 ### backup_records
 - id U PK；task_id U? FK tasks；backup_type T(auto/manual)；trigger_reason T；file_name T；file_size I?；checksum T?；schema_version T?；status T(queued/running/succeeded/failed/interrupted)；created_at M；finished_at M?；error_code T?。
-- 仅完整写入、校验并原子发布文件后成功；自动保留最近10份成功文件，手动不自动清理；正在使用的文件不删除。文件与记录在恢复/启动时核对，不把缺失文件显示为可恢复。
+- 仅完整写入、校验并原子发布文件后成功；导出文件由用户管理；内部保护副本不得在恢复完成前删除。文件与记录在恢复/启动时核对，不把缺失文件显示为可恢复。
 
 ### restore_records
 - id U PK；source_file_name T；source_checksum T；pre_backup_id U? FK backup_records；source_schema_version T；target_schema_version T；status T(running/succeeded/failed/interrupted)；rollback_status T(not_required/pending/succeeded/failed)；started_at M；finished_at M?；error_code T?。
@@ -165,7 +168,7 @@ erDiagram
 | TX | 原子范围 |
 |---|---|
 | 01 | 领取任务、检查窗口/维护/并发、扣预算、尝试及事件 |
-| 02 | 校验任务仍 running、原始响应引用、项目、快照、明细、周期及任务/尝试成功、后置增强和备份任务 |
+| 02 | 校验任务仍 running、原始响应引用、项目、快照、明细、周期及任务/尝试成功、后置增强任务 |
 | 03 | 身份归并、压平重定向、名称、收藏最早时间、会话、字段级资料及缓存；旧身份在途响应失效并按最终身份重新调度必要工作 |
 | 04 | 收藏 UPSERT DO NOTHING 或 DELETE |
 | 05 | README revision 条件更新及内容版本 |
@@ -183,7 +186,7 @@ erDiagram
 WAL、synchronous=FULL、foreign_keys=ON、busy_timeout=5000（初始参数，正式开发测试验证）；连接级 PRAGMA 每连接设置。单数据目录 OS 文件锁，第二实例拒绝业务。数据库损坏进入维护，磁盘不足拒绝不安全写入，不自动删除历史。
 运行目录 database/github_weekly.sqlite3、backups/auto、backups/manual、recovery/restore-journal.json、secrets、logs、runtime/instance.lock；全部运行数据不入 Git。
 Alembic 初始 revision 创建23表、约束、索引、触发器；无旧日榜迁移。升级前一致性备份，验证 integrity_check、foreign_key_check、schema revision 及业务不变量。禁止启动时 create_all 替代迁移。
-使用 SQLite Backup API 生成一致性副本，不能仅复制活跃主库文件。ZIP 含 DB+manifest（格式、schema、时间、大小、SHA256），不含密钥；检查路径穿越、大小及兼容版本。恢复：校验→确认→外部维护日志→暂停调度/安全结束写入→前置备份→暂存校验/迁移→关闭连接并安全替换→重新打开校验→中断备份内运行任务→清除旧密钥引用绑定并要求重新配置→新 data_epoch→登记结果→解除维护。失败回滚并验证，回滚失败保持维护。外部日志阶段须支持任意步骤崩溃恢复，不能将未验证的混合文件开放业务。
+使用 SQLite Backup API 生成一致性副本，不能仅复制活跃主库文件。ZIP 含 DB+manifest（格式、schema、时间、大小、SHA256），不含密钥；检查路径穿越、大小及兼容版本。恢复：确认→校验→外部维护日志→暂停调度/安全结束写入→前置备份→暂存校验/迁移→关闭连接并安全替换→重新打开校验→中断备份内运行任务→清除旧密钥引用绑定并要求重新配置→新 data_epoch→登记结果→解除维护。失败回滚并验证，回滚失败保持维护。外部日志阶段须支持任意步骤崩溃恢复，不能将未验证的混合文件开放业务。
 
 ## 13. 需求追踪及验收
 

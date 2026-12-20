@@ -1,5 +1,8 @@
 # 正式业务开发进度
 
+> **2026-12-20 受控需求修订（已确认）**：F10/P07-05 简化为数据管理：数据库信息、导出一致性备份、导入覆盖恢复。取消独立备份列表、详情、下载记录、自动周期备份及保留策略、独立预检/取消/进度接口；JSON/CSV 榜单导出移出一期。恢复前内部保护、完整性校验、失败回滚、崩溃恢复、密钥隔离及 B01～B10 保留。数据库升级前内部安全保护不属于用户自动备份功能。保留原需求编号，F10-02 改为数据库信息（复用 F09-09）；原独立预览改为本地文件选择与覆盖确认，服务端在导入请求内完成校验。目标 API 为 GET /api/v1/system/database、GET /api/v1/backup/export、POST /api/v1/backup/restore；后者 multipart file + confirm=true，成功验证后返回 200，失败返回统一错误；恢复期间复用系统状态及维护门禁，不新增进度 API。现有代码与历史测试记录不因文档修订而改变；旧范围描述如有冲突以本修订为准。
+
+
 编码前读取 STD-01～14、总体架构及 PRD 采集规则。每批修改合并 master。
 
 BE-01：官方周榜 HTTP 获取、HTML 解析、DEC-35 数量校验及首排名去重、未知字段、限流分类、结构化日志已编写。30 秒请求上限；16 MiB 响应安全上限为实施默认值，待真实样本验证。禁止重定向及隐式重试。尚未接入任务、原始数据及快照事务；120 秒任务总上限由 Worker 接入。固定样本测试已编写，未运行；真实 GitHub HTML 兼容性未验证。BE-02～19 待开发。此前阶段未验证事项继续保留。
@@ -91,8 +94,8 @@ BE-01：官方周榜 HTTP 获取、HTML 解析、DEC-35 数量校验及首排名
 | BE-15 | AI 会话与上下文 / AI 专项 | /repositories/{repository_id}/sessions、/sessions/{session_id}、/sessions/{session_id}/model、/sessions/{session_id}/messages | 07、10、17 | 已接入，真实验证项目隔离、追问、来源及会话删除 | BE-AC-12/15：项目隔离、预算、先保存问题 |
 | BE-16 | AI 生成与 SSE / AI 专项 | POST /sessions/{session_id}/messages、/sessions/{session_id}/messages/{message_id}/regenerate、/generations/{generation_id}/stop；GET /generations/{generation_id}、/generations/{generation_id}/events、/events | 02、15、17 | 已接入，真实验证重连、停止、重生成和中断恢复 | BE-AC-13～16：终态唯一、断线恢复、原子替换 |
 | BE-17 | 系统及模型配置 / SYSTEM 专项 | GET /system/status；/settings/general、/settings/github、/settings/github/test、/settings/collection、/settings/models 及其 test、selection、{model_id} 子路由 | DB、密钥适配器 | 部分：系统状态已有，配置待专项核实 | F09、DEC-57/89：掩码、草稿测试、在途保护 |
-| BE-18 | 备份及导出 / DATA 专项 | GET /data/info、/backups、/backups/{backup_id}、/backups/{backup_id}/download、/data/export；POST /backups | DB、02、04 | 待专项核实 | F10-01/02、BE-AC-17：一致快照、无密钥、失败不回滚榜单 |
-| BE-19 | 恢复与维护 / DATA 专项 | POST /restores/preview、/restores；DELETE /restores/preview/{preview_id}；GET /restores/{restore_id} | 02、18、SYSTEM | 部分：维护基础已有，恢复待实现 | B01～10、BE-AC-18～21：前置备份、校验、回滚、代次隔离 |
+| BE-18 | 数据库信息与备份导出 / DATA 专项 | GET /system/database、GET /backup/export | DB、02、04 | 未实现 | F10-01/02：一致快照、无密钥 |
+| BE-19 | 导入恢复与维护 / DATA 专项 | POST /backup/restore | 02、18、SYSTEM | 部分：维护基础已有，恢复待实现 | B01～10、BE-AC-18～21：前置保护、校验、回滚、代次隔离 |
 
 测试状态：以上各业务任务均未在本轮执行测试；BE-01～04 已有部分测试代码，不能视为通过。既有基础工程 18 passed 与契约生成验证见基础及 API 状态文档，不等同于业务验收。候选映射仅供总控确认，CORE 不自行开发 AI、系统设置、备份恢复。
 
