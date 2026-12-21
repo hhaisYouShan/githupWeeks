@@ -257,12 +257,18 @@ class ChatService:
         code = None
         try:
             provider = await self.models.provider_for(model, chat=True)
-            async for piece in provider.stream(messages):
-                content += piece
-                if monotonic() - saved_at >= 0.08:
-                    if not await self._save(gid, content, "running"):
-                        return
-                    saved_at = monotonic()
+            stream = provider.stream(messages)
+            try:
+                async for piece in stream:
+                    content += piece
+                    if monotonic() - saved_at >= 0.08:
+                        if not await self._save(gid, content, "running"):
+                            return
+                        saved_at = monotonic()
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    await close()
             if not content.strip():
                 code = "INCOMPLETE_RESPONSE"
         except (ProviderError, APIError) as exc:
@@ -297,7 +303,9 @@ class ChatService:
                 await record(db, row, "stopped")
             result = await view(db, row)
         if stop and gid in self.jobs:
-            self.jobs[gid].cancel()
+            job = self.jobs[gid]
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
         return result
 
     async def delete(self, session_id: UUID) -> Deleted:
@@ -321,7 +329,9 @@ class ChatService:
             await db.execute(delete(ChatMessages).where(messages))
             await db.delete(session)
         if gid and gid in self.jobs:
-            self.jobs[gid].cancel()
+            job = self.jobs[gid]
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
         return Deleted(id=session_id, deleted=True)
 
     async def drain(self, timeout: float = 30.0) -> None:
