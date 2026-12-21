@@ -670,6 +670,15 @@ class Backup(Contract):
     downloadable: bool
 
 
+class RestoreResult(Contract):
+    """同步覆盖恢复成功结果。"""
+
+    id: UUID
+    status: Literal["succeeded"]
+    data_epoch: UUID
+    missing_credentials: list[str]
+
+
 class RestorePreview(Contract):
     """RestorePreview 接口数据结构。"""
 
