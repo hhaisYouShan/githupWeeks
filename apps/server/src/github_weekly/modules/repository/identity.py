@@ -7,12 +7,13 @@ from github_weekly.infrastructure.database.models import (
     ChatSessions,
     Favorites,
     Repositories,
-    RepositoryIntroductions,
-    RepositoryMetadata,
     RepositoryNames,
-    RepositoryReadmes,
     RepositoryRedirects,
     Tasks,
+)
+from github_weekly.modules.repository.merge_data import (
+    has_inflight_content,
+    merge_repository_data,
 )
 from github_weekly.shared.time import new_id
 
@@ -180,47 +181,6 @@ async def _merge_active_tasks(
         task.repository_id = target_id
 
 
-async def _ensure_source_data_safe(
-    session: AsyncSession,
-    source_id: str,
-) -> None:
-    """独立项目资料需通过后续版本归并规则处理。"""
-
-    readme = await session.get(
-        RepositoryReadmes,
-        source_id,
-    )
-
-    if readme is not None:
-        raise IdentityConflict(
-            "source README requires version-aware merge"
-        )
-
-    introduction = await session.get(
-        RepositoryIntroductions,
-        source_id,
-    )
-
-    if introduction is not None:
-        raise IdentityConflict(
-            "source introduction requires version-aware merge"
-        )
-
-    metadata = await session.scalar(
-        select(RepositoryMetadata.id)
-        .where(
-            RepositoryMetadata.repository_id == source_id,
-            RepositoryMetadata.value_observed_at.is_not(None),
-        )
-        .limit(1)
-    )
-
-    if metadata is not None:
-        raise IdentityConflict(
-            "source metadata requires field-aware merge"
-        )
-
-
 async def _merge_identity(
     session: AsyncSession,
     source: Repositories,
@@ -284,7 +244,20 @@ async def _merge_identity(
         raise IdentityConflict("source repository has incoming redirects")
 
     # 所有可能触发业务拒绝的检查必须在写入之前完成。
-    await _ensure_source_data_safe(session, source.id)
+    if await has_inflight_content(
+        session,
+        source.id,
+        target.id,
+    ):
+        raise IdentityConflict(
+            "repository content is being refreshed"
+        )
+
+    await merge_repository_data(
+        session,
+        source.id,
+        target.id,
+    )
 
     await _merge_names(session, source, target)
 
