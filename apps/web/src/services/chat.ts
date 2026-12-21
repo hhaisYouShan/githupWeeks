@@ -18,15 +18,19 @@ export const chatService={
 };
 export function subscribeGeneration(id:string,onEvent:(kind:string,data:EventData)=>void,onError:()=>void){
  const source=new EventSource('/api/v1'+generation(id)+'/events');
+ let closed=false;
+ const close=()=>{if(closed)return;closed=true;source.onerror=null;source.close();};
  for(const kind of ['snapshot','delta','status','terminal','reset','heartbeat']){
   source.addEventListener(kind,(event:MessageEvent<string>)=>{
+   if(closed)return;
    try{
     const data:EventData=JSON.parse(event.data);
-    if(kind==='terminal'||(kind==='reset'&&data.status==='deleted'))source.close();
+    if(data.generation_id!==null && data.generation_id!==id)return;
+    if(kind==='terminal'||(kind==='reset'&&data.status==='deleted'))close();
     onEvent(kind,data);
    }catch{onError();}
   });
  }
- source.onerror=onError;
- return ()=>source.close();
+ source.onerror=()=>{if(!closed)onError();};
+ return close;
 }
