@@ -3,14 +3,13 @@
 import json
 from hashlib import sha256
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.infrastructure.database.models import (
     Repositories,
     RepositoryMetadata,
     RepositoryReadmes,
-    RepositoryRedirects,
     Tasks,
 )
 from github_weekly.infrastructure.github.repository import GitHubFetchError, ReadmeFile
@@ -67,43 +66,25 @@ async def _identify(
         raise GitHubFetchError("failed", "INVALID_REPOSITORY_IDENTITY")
 
     # 再次上榜时快照先创建临时记录。只有 ID 一致且临时记录没有独立资料时
-    # 才关联到已有项目；两个已有历史的项目留给独立的身份归并流程。
-    known = await session.scalar(
-        select(Repositories).where(Repositories.github_repository_id == github_id)
+    canonical_id = await confirm_identity(
+        session,
+        repo.id,
+        github_id,
+        name,
+        "https://github.com/" + name,
+        now,
+        task_id=task.id,
     )
-    if known and known.id != repo.id:
-        occupied = await session.scalar(
-            text("""
-            SELECT EXISTS (SELECT 1 FROM favorites WHERE repository_id=:id)
-                OR EXISTS (SELECT 1 FROM chat_sessions WHERE repository_id=:id)
-                OR EXISTS (SELECT 1 FROM repository_readmes WHERE repository_id=:id)
-                OR EXISTS (SELECT 1 FROM repository_introductions WHERE repository_id=:id)
-                OR EXISTS (SELECT 1 FROM repository_metadata
-                           WHERE repository_id=:id AND value_observed_at IS NOT NULL)
-        """),
-            {"id": repo.id},
-        )
-        if repo.identity_status != "provisional" or occupied:
-            raise IdentityConflict("需要保留已有项目资料")
-        repo.identity_status = "merged"
-        session.add(
-            RepositoryRedirects(
-                source_repository_id=repo.id,
-                target_repository_id=known.id,
-                merge_reason="github_repository_id",
-                merged_at=now,
-                task_id=task.id,
-            )
-        )
-        for job in await session.scalars(
-            select(Tasks).where(
-                Tasks.repository_id == repo.id, Tasks.status.in_(("queued", "running"))
-            )
-        ):
-            job.repository_id = known.id
-        repo = known
-    await confirm_identity(session, repo.id, github_id, name, "https://github.com/" + name, now)
-    return repo
+
+    canonical = await session.get(
+        Repositories,
+        canonical_id,
+    )
+
+    if canonical is None:
+        raise RuntimeError("confirmed repository disappeared")
+
+    return canonical
 
 
 async def save_metadata(

@@ -522,7 +522,13 @@ async def test_identity_merge_preserves_history_and_user_data(api):
         session.add_all([
             Favorites(repository_id=ids["a"], created_at=10),
             Favorites(repository_id=ids["b"], created_at=20),
-            ChatSessions(id=chat_id, repository_id=ids["a"], created_at=10, updated_at=10),
+            ChatSessions(
+                id=chat_id,
+                repository_id=ids["a"],
+                title="项目归并前的历史会话",
+                created_at=10,
+                updated_at=10,
+            ),
         ])
         await session.flush()
         result = await confirm_identity(
@@ -540,12 +546,26 @@ async def test_identity_merge_preserves_history_and_user_data(api):
         assert await session.get(Favorites, ids["a"]) is None
         chat = await session.get(ChatSessions, chat_id)
         assert chat is not None and chat.repository_id == ids["b"]
+        assert chat.title == "项目归并前的历史会话"
+        assert chat.created_at == 10
+        assert chat.updated_at == 10
         original = (await session.scalars(select(WeeklySnapshotItems).where(
             WeeklySnapshotItems.repository_id == ids["a"]
         ))).all()
         assert len(original) == 1 and original[0].original_rank == 1
 
+        target_original = (
+            await session.scalars(
+                select(WeeklySnapshotItems).where(
+                    WeeklySnapshotItems.repository_id == ids["b"]
+                )
+            )
+        ).all()
+
+        assert len(target_original) == 1
+        assert target_original[0].original_rank == 2
+
     weekly = await _weekly(client, period_date=str(FIRST + 5 * WEEK))
     assert len(weekly.items) == 1
     assert str(weekly.items[0].id) == ids["b"]
-    assert weekly.items[0].rank == 1
+    assert weekly.items[0].metrics.rank == 1
