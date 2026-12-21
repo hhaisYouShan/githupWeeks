@@ -38,7 +38,7 @@ async def system_status(request: Request) -> Envelope[SystemStatus]:
             ready=runtime.ready,
             maintenance_mode=runtime.maintenance_reason is not None,
             maintenance_reason=runtime.maintenance_reason,
-            active_restore_id=None,
+            active_restore_id=request.app.state.runtime.active_restore_id,
             missing_credentials=[],
         ),
         data_epoch=runtime.data_epoch,

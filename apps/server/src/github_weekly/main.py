@@ -110,13 +110,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
-            # 实例锁已持有，此时不存在本实例的活动下载。
-            for directory in (root / "database").glob("ghw-export-*"):
-                if directory.is_dir() and not directory.is_symlink():
-                    try:
-                        await asyncio.to_thread(shutil.rmtree, directory)
-                    except OSError:
-                        logger.warning("backup.cleanup_failed", module="system")
+            # 实例锁已持有，不存在其他合法实例的活动上传或下载。
+            # 只清理传输临时目录，不触碰恢复日志、安全副本及暂存数据库。
+            for pattern in ("ghw-export-*", "ghw-restore-upload-*"):
+                for directory in (root / "database").glob(pattern):
+                    if directory.is_dir() and not directory.is_symlink():
+                        try:
+                            await asyncio.to_thread(
+                                shutil.rmtree, directory
+                            )
+                        except OSError:
+                            logger.warning(
+                                "backup.cleanup_failed",
+                                module="system",
+                            )
             app.state.secrets = SecretStore(root)
             logger.info("system.started", module="system", message="基础服务启动")
             app.state.database = None
@@ -178,6 +185,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.runtime = Runtime()
     app.state.request_gate = RequestGate()
     app.state.clock = utc_ms
+    app.state.start_workers = start_workers
+    app.state.data_root = root
     app.add_middleware(RequestMiddleware)
     app.add_middleware(RestoreGateMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])

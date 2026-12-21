@@ -10,6 +10,7 @@ class Runtime:
     ready: bool = False
     maintenance_reason: str | None = None
     data_epoch: UUID | None = None
+    active_restore_id: UUID | None = None
 
     def enter_maintenance(self, reason: str) -> None:
         self.maintenance_reason = reason

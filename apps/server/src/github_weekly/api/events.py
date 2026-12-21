@@ -94,6 +94,8 @@ async def system_events(
         sent = monotonic()
         while runtime.ready and runtime.data_epoch == epoch:
             await asyncio.sleep(1)
+            if not runtime.ready or runtime.data_epoch != epoch:
+                break
             async with db.transaction() as session:
                 rows = await session.scalars(
                     select(TaskEvents)
@@ -126,14 +128,21 @@ async def generation_events(
 ) -> Response:
     service = chat_service(request)
     current = await service.get(generation_id)
-    epoch = request.app.state.runtime.data_epoch
+    runtime = request.app.state.runtime
+    epoch = runtime.data_epoch
 
     async def changes() -> AsyncIterator[str]:
         state = current
         yield event("snapshot", epoch, generation=state)
         sent = monotonic()
         while state.status in ACTIVE:
+            if not runtime.ready or runtime.data_epoch != epoch:
+                yield event("reset", epoch, status="maintenance")
+                return
             await asyncio.sleep(0.1)
+            if not runtime.ready or runtime.data_epoch != epoch:
+                yield event("reset", epoch, status="maintenance")
+                return
             previous = state.partial_content
             try:
                 state = await service.get(generation_id)
