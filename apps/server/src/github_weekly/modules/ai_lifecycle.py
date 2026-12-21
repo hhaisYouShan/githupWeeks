@@ -63,6 +63,7 @@ class AILifecycle:
                     await self.chat.drain(timeout)
                     if self._worker is not None:
                         await asyncio.shield(self._worker)
+                    await self.models.retire()
                     async with self.database.transaction(immediate=True) as session:
                         await introductions.recover(session, utc_ms())
                 except BaseException:
