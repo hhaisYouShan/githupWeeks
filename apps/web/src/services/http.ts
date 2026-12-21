@@ -1,5 +1,14 @@
 import type { Envelope } from './contracts';
 
+let epochRevision = 0;
+let currentEpoch: string | null | undefined;
+export function acceptDataEpoch(epoch: string | null | undefined) {
+  if (currentEpoch !== epoch) {
+    currentEpoch = epoch;
+    epochRevision++;
+  }
+}
+
 type Query = Record<string, string | number | boolean | null | undefined>;
 export interface RequestOptions {
   query?: Query;
@@ -56,6 +65,9 @@ export async function fetchResponse(path: string, options: RequestOptions = {}):
 }
 
 export async function requestEnvelope<T>(path: string, options: RequestOptions = {}): Promise<Envelope<T>> {
+  const revision = epochRevision;
+  const expectedEpoch = currentEpoch;
+  const exempt = path === '/system/status' || path === '/backup/restore';
   const response = await fetchResponse(path, options);
   const payload: unknown = await response.json().catch(() => null);
   if (options.signal?.aborted) throw options.signal.reason;
@@ -63,6 +75,10 @@ export async function requestEnvelope<T>(path: string, options: RequestOptions =
       (payload.data_epoch !== null && typeof payload.data_epoch !== 'string')) {
     throw new ApiError(response.status, { error: { code: 'INVALID_RESPONSE', message: '接口响应格式不正确' } },
       response.headers.get('X-Request-ID'));
+  }
+  if (!exempt && (revision !== epochRevision ||
+      (expectedEpoch !== undefined && payload.data_epoch !== expectedEpoch))) {
+    throw new ApiError(409, { error: { code: 'DATA_EPOCH_CHANGED', message: '系统数据已变化，请重新操作' } });
   }
   // The endpoint DTO is supplied by the service; this validates the transport envelope only.
   return { data: payload.data as T, data_epoch: payload.data_epoch };
