@@ -5,7 +5,7 @@ import { beijingTime, periodStatus } from './board';
 import { CurrentCollectionSection } from './CurrentCollectionSection';
 import ProjectIntroduction from '../project/ProjectIntroduction';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { Button, State, Pagination, RepositoryAvatar } from '../../shared/WeeklyUI';
 import { weeklyService, type WeeklyFilters } from '../../services/weekly';
 import type { Repository, Weekly, Match } from '../../services/contracts';
@@ -27,6 +27,7 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
   const { date } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const q = (params.get('q') ?? '').trim();
   const requestedPage = Number(params.get('page') ?? '1');
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
@@ -214,6 +215,7 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
               <div className="gw-repo-body">
                 <h2>
                   <Link
+                    state={{ returnTo: location.pathname + location.search }}
                     to={
                       '/project/' +
                       encodeURIComponent(r.owner) +
@@ -263,6 +265,7 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
                   <Icon name="star" />
                 </Button>
                 <Link
+                  state={{ returnTo: location.pathname + location.search }}
                   to={
                     '/project/' +
                     encodeURIComponent(r.owner) +
