@@ -43,7 +43,7 @@ logger = structlog.get_logger(__name__)
 async def collection_loop(app: FastAPI, database: Database) -> None:
     """启动恢复后持续领取任务，正常计划与唤醒补偿分别处理。"""
     previous = app.state.clock()
-    while True:
+    while app.state.runtime.ready:
         now = app.state.clock()
         scheduled = policy.scheduled_at(policy.monday_of(now))
         trigger: periods.Trigger = "poll"
