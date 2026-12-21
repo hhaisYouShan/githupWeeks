@@ -22,6 +22,7 @@ export interface RequestOptions {
   method?: 'GET' | 'PUT' | 'DELETE' | 'POST' | 'PATCH';
   signal?: AbortSignal;
   body?: unknown;
+  timeoutMs?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,17 +51,20 @@ export async function fetchResponse(path: string, options: RequestOptions = {}):
     if (value != null) query.set(key, String(value));
   }
   const multipart = options.body instanceof FormData;
+  const timeoutMs = options.timeoutMs ?? (path === '/backup/restore' || path === '/backup/export' ? 0 : 60000);
+  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = timeout && options.signal ? AbortSignal.any([timeout, options.signal]) : timeout ?? options.signal;
   let response: Response;
   try {
     response = await fetch('/api/v1' + path + (query.size ? '?' + query : ''), {
       method: options.method ?? 'GET',
-      signal: options.signal,
+      signal,
       headers: options.body === undefined || multipart ? undefined : { 'Content-Type': 'application/json' },
       body: options.body === undefined ? undefined : multipart ? options.body as FormData : JSON.stringify(options.body),
     });
   } catch (error) {
     if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
-    throw new ApiError(0, null, null, '网络连接失败');
+    throw new ApiError(0, null, null, timeout?.aborted ? '请求超时，请核对操作结果后重试' : '网络连接失败');
   }
   options.signal?.throwIfAborted();
   if (!response.ok) {
