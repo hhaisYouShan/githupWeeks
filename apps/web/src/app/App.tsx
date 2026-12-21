@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { usePreferences } from '../stores/preferences';
 import { Button, State, SearchBox } from '../shared/WeeklyUI';
+import { acceptDataEpoch } from '../services/http';
 import { systemService } from '../services/system';
 import RepositoryList from '../features/weekly/RepositoryList';
 import ArchiveList from '../features/archive/ArchiveList';
@@ -22,21 +23,32 @@ export default function App() {
   const status = useQuery({
     queryKey: ['system-status'],
     queryFn: ({ signal }) => systemService.status(signal),
-    refetchInterval: 15000,
+    refetchInterval: ({ state: queryState }) => queryState.data?.data.maintenance_mode ? 1000 : 5000,
     retry: false,
   });
-  const epoch = useRef<string | null>(null);
-  useEffect(() => {
-    const next = status.data?.data_epoch;
-    if (!next) return;
-    if (epoch.current && epoch.current !== next) {
-      void client
-        .cancelQueries({ predicate: (q) => q.queryKey[0] !== 'system-status' })
-        .then(() => client.resetQueries({ predicate: (q) => q.queryKey[0] !== 'system-status' }));
-    }
-    epoch.current = next;
-  }, [status.data?.data_epoch, client]);
+  const [acceptedEpoch, setAcceptedEpoch] = useState<string | null | undefined>(undefined);
+  const nextEpoch = status.data?.data_epoch ?? null;
   const state = status.data?.data;
+  const available = status.isSuccess && !!state?.ready && !state.maintenance_mode;
+  const businessReady = available && acceptedEpoch === nextEpoch;
+  useEffect(() => {
+    let active = true;
+    const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== 'system-status' };
+    if (!available) {
+      acceptDataEpoch(undefined);
+      setAcceptedEpoch(undefined);
+      void client.cancelQueries(filter);
+    } else if (acceptedEpoch !== nextEpoch) {
+      void client.cancelQueries(filter).then(() => {
+        if (!active) return;
+        client.removeQueries(filter);
+        client.getMutationCache().clear();
+        acceptDataEpoch(nextEpoch);
+        setAcceptedEpoch(nextEpoch);
+      });
+    }
+    return () => { active = false; };
+  }, [available, nextEpoch, acceptedEpoch, client]);
   const weekly = location.pathname === '/' || location.pathname.startsWith('/weekly/');
   const links = [
     ['/', '每周榜单', 'board'],
@@ -49,10 +61,43 @@ export default function App() {
   const [drawer, open] = useState(false);
   const project = location.pathname.startsWith('/project/');
   const main = useRef<HTMLElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
   useEffect(() => {
     open(false);
-    if (!location.hash) main.current?.scrollTo(0, 0);
-  }, [location.key]);
+    const element = main.current;
+    if (!element) return;
+    const key = location.pathname + location.search;
+    const list = weekly || location.pathname === '/search' || location.pathname === '/favorites';
+    const target = list ? scrollPositions.current.get(key) ?? 0 : 0;
+    let frame = 0;
+    let observer: ResizeObserver | undefined;
+    if (!location.hash) {
+      element.scrollTo(0, target);
+      if (target > element.scrollTop) {
+        const content = element.firstElementChild;
+        if (content) {
+          observer = new ResizeObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+              element.scrollTo(0, target);
+              if (element.scrollTop >= target) observer?.disconnect();
+            });
+          });
+          observer.observe(content);
+        }
+      }
+    }
+    const stop = () => observer?.disconnect();
+    element.addEventListener('wheel', stop, { passive: true });
+    element.addEventListener('touchstart', stop, { passive: true });
+    return () => {
+      if (list) scrollPositions.current.set(key, element.scrollTop);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      element.removeEventListener('wheel', stop);
+      element.removeEventListener('touchstart', stop);
+    };
+  }, [location.key, location.pathname, location.search, location.hash, weekly]);
   useEffect(() => {
     function close(e: KeyboardEvent) {
       if (e.key === 'Escape') open(false);
@@ -128,7 +173,7 @@ export default function App() {
               ))}
             </nav>
             <h3>按周浏览</h3>
-            <ArchiveList compact />
+            {businessReady && <ArchiveList compact />}
           </aside>
         )}
         <main ref={main} className={weekly ? 'gw-weekly' : ''}>
@@ -139,12 +184,16 @@ export default function App() {
               <State kind="error" title={status.error.message} retry={() => void status.refetch()} />
             ) : state?.maintenance_mode ? (
               <State
-                kind="error"
+                kind="loading"
                 title={state.maintenance_reason ?? '系统维护中'}
                 retry={() => void status.refetch()}
-              />
+              >
+                {state.active_restore_id && <p role="status">数据恢复正在进行，完成后将自动重新加载业务数据。</p>}
+              </State>
             ) : !state?.ready ? (
               <State kind="loading" title="系统尚未就绪" retry={() => void status.refetch()} />
+            ) : !businessReady ? (
+              <State kind="loading" title="正在同步系统数据" />
             ) : (
               <Routes>
                 <Route path="/" element={<RepositoryList mode="weekly" />} />

@@ -5,6 +5,7 @@ import AssistantPanel from '../assistant/AssistantPanel';
 import ProjectIntroduction from './ProjectIntroduction';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { captureDataEpoch } from '../../services/http';
 import { weeklyService } from '../../services/weekly';
 import type { Detail } from '../../services/contracts';
 import { Button, RepositoryAvatar, State } from '../../shared/WeeklyUI';
@@ -52,7 +53,8 @@ function ProjectReadme({ repository, readme }: Detail) {
   const client = useQueryClient();
   const refresh = useMutation({
     mutationFn: () => weeklyService.refreshReadme(repository.id),
-    onSettled: () => client.invalidateQueries({ queryKey: ['project'] }),
+    onMutate: () => captureDataEpoch(),
+    onSettled: (_data, _error, _vars, valid) => valid?.() ? client.invalidateQueries({ queryKey: ['project'] }) : undefined,
   });
   const { markdown, fetch_status, active_task_id, manual_refresh_active } = readme;
   const state = active_task_id
@@ -158,13 +160,17 @@ export default function ProjectPage() {
   });
   const favorite = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => weeklyService.favorite(id, enabled),
-    onSettled: () =>
-      Promise.all([
+    onMutate: () => captureDataEpoch(),
+    onSettled: (_data, _error, _vars, valid) =>
+      valid?.() ? Promise.all([
         client.invalidateQueries({ queryKey: ['project'] }),
         client.invalidateQueries({ queryKey: ['repositories'] }),
-      ]),
+      ]) : undefined,
   });
-  const { hash } = useLocation();
+  const { hash, state: navigationState } = useLocation();
+  const candidate = navigationState?.returnTo;
+  const returnTo = typeof candidate === 'string' && /^\/(?:weekly\/[^/?#]+|search|favorites)?(?:\?[^#]*)?$/.test(candidate)
+    ? candidate : period ? '/weekly/' + encodeURIComponent(period) : '/';
   const loaded = !!detail.data;
   useEffect(() => {
     if (loaded && hash === '#assistant') document.getElementById('assistant')?.scrollIntoView();
@@ -177,7 +183,7 @@ export default function ProjectPage() {
   const { repository: r, chat_gate, metadata_refresh_active, metadata_fields } = detail.data;
   return (
     <section className="gw-detail">
-      <Link to={period ? '/weekly/' + period : '/'}>← 返回榜单</Link>
+      <Link to={returnTo}>← {returnTo.startsWith('/search') ? '返回搜索' : returnTo.startsWith('/favorites') ? '返回收藏' : '返回榜单'}</Link>
       {error}
       <div className="gw-project-head">
         <RepositoryAvatar url={r.avatar_url} name={r.name} />

@@ -1,5 +1,7 @@
 /** V1 fetch transport. Generated path types are supplied by schema.d.ts. */
 import type { paths } from './schema';
+import { requestEnvelope, download, type RequestOptions } from '../http';
+export { ApiError } from '../http';
 
 type Method = 'get' | 'post' | 'put' | 'delete' | 'patch';
 type Operation<P extends keyof paths, M extends Method> = NonNullable<paths[P][M & keyof paths[P]]>;
@@ -15,12 +17,6 @@ type RequiredField<K extends string, T> = [T] extends [never] ? { [P in K]?: nev
 type Options<O> = RequiredField<'path', Param<O, 'path'>> &
   RequiredField<'query', Param<O, 'query'>> & RequiredField<'body', Body<O>> & { signal?: AbortSignal };
 
-export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly payload: unknown,
-    public readonly requestId: string | null) {
-    super('API request failed: ' + status);
-  }
-}
 
 export async function request<P extends keyof paths, M extends Method & keyof paths[P]>(
   path: P, method: M, options: Options<Operation<P, M>>,
@@ -32,21 +28,14 @@ export async function request<P extends keyof paths, M extends Method & keyof pa
     if (value == null) throw new Error('Missing path parameter: ' + key);
     return encodeURIComponent(String(value));
   });
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(opts.query ?? {})) {
-    if (value != null) query.set(key, String(value));
-  }
-  const multipart = opts.body instanceof FormData;
-  const response = await fetch(url + (query.size ? '?' + query : ''), {
-    method: method.toUpperCase(), signal: opts.signal,
-    headers: opts.body !== undefined && !multipart ? { 'Content-Type': 'application/json' } : undefined,
-    body: opts.body === undefined ? undefined : multipart ? opts.body as FormData : JSON.stringify(opts.body),
-  });
-  const json = response.headers.get('content-type')?.includes('application/json');
-  if (!response.ok) {
-    const payload: unknown = json ? await response.json() : null;
-    throw new ApiError(response.status, payload, response.headers.get('X-Request-ID'));
-  }
-  const binary = url.endsWith('/download') || url.endsWith('/data/export');
-  return (json && !binary ? await response.json() : await response.blob()) as Success<Operation<P, M>>;
+  const endpoint = url.replace(/^\/api\/v1(?=\/)/, '');
+  const transport: RequestOptions = {
+    method: method.toUpperCase() as RequestOptions['method'],
+    query: opts.query as RequestOptions['query'],
+    body: opts.body, signal: opts.signal,
+  };
+  const result = endpoint === '/backup/export' || endpoint.endsWith('/download')
+    ? await download(endpoint, transport)
+    : await requestEnvelope<unknown>(endpoint, transport);
+  return result as Success<Operation<P, M>>;
 }

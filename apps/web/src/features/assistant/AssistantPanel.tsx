@@ -4,7 +4,7 @@ import {Link} from 'react-router-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {chatService,subscribeGeneration} from '../../services/chat';
-import {ApiError} from '../../services/http';
+import {ApiError,captureDataEpoch} from '../../services/http';
 import type {ActionGate,ContextSource,Generation,Readme} from '../../services/contracts';
 import {Button,State,Pagination,Confirm} from '../../shared/WeeklyUI';
 import './assistant.css';
@@ -47,6 +47,8 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   const [draft,setDraft]=useState('');
   const [active,setActive]=useState<Generation|null>(null);
   const [streamError,setStreamError]=useState(false);
+  const streamRevision=useRef(0);
+  const actionLock=useRef(false);
   const session=useQuery({queryKey:['session',id],queryFn:({signal})=>chatService.session(id,signal)});
   const matches=session.data?.repository_id===repositoryId;
   const models=useQuery({queryKey:['models'],queryFn:({signal})=>chatService.models(signal)});
@@ -70,6 +72,8 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
     if(!runningId)return;
     setStreamError(false);
     return subscribeGeneration(runningId,(kind,event)=>{
+      if(kind==='heartbeat')return;
+      streamRevision.current++;
       setStreamError(false);
       if(kind==='reset' && event.status==='deleted'){onDeleted();return;}
       if(event.generation)setActive(event.generation);
@@ -80,9 +84,18 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   useEffect(()=>{
     if(!runningId||!streamError)return;
     const controller=new AbortController();
-    const timer=setInterval(()=>void chatService.generation(runningId,controller.signal).then(setActive).catch(error=>{
-      if(error instanceof ApiError && error.status===404)onDeleted();
-    }),2000);
+    let pending=false;
+    const timer=setInterval(async()=>{
+      if(pending||controller.signal.aborted)return;
+      pending=true;
+      const revision=streamRevision.current;
+      try{
+        const value=await chatService.generation(runningId,controller.signal);
+        if(!controller.signal.aborted && revision===streamRevision.current)setActive(value);
+      }catch(error){
+        if(!controller.signal.aborted && error instanceof ApiError && error.status===404)onDeleted();
+      }finally{pending=false;}
+    },2000);
     return ()=>{clearInterval(timer);controller.abort();};
   },[runningId,streamError,onDeleted]);
 
@@ -91,7 +104,8 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
     if(op.kind==='stop')return chatService.stop(op.generationId);
     if(op.kind==='send')return chatService.send(id,op.content,op.key);
     return chatService.regenerate(id,op.messageId,op.key);
-  },onSuccess:(value,op)=>{if(value)setActive(value);if(op.kind==='send')setDraft('');}});
+  },onMutate:()=>captureDataEpoch(),onSettled:()=>{actionLock.current=false;},onSuccess:(value,op,valid)=>{if(!valid?.())return;if(value)setActive(value);if(op.kind==='send')setDraft('');}});
+  function submit(op:NonNullable<typeof action.variables>){if(actionLock.current||action.isPending)return;actionLock.current=true;action.mutate(op);}
   const items=matches ? (messages.data?.pages.flatMap(p=>p.items)??[]).sort((a,b)=>a.sequence_no-b.sequence_no) : [];
   const last=items.at(-1);
   const previous=last?.sources.find(s=>s.source_type==='readme'&&s.included);
@@ -104,7 +118,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   function send(content:string){
     if(!canSend||!content)return;
     const key=retry?.kind==='send'&&retry.content===content?retry.key:crypto.randomUUID();
-    action.mutate({kind:'send',content,key});
+    submit({kind:'send',content,key});
   }
 
   const log=useRef<HTMLDivElement>(null);
@@ -113,7 +127,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
     {session.isError&&<State kind="error" title={session.error.message} retry={()=>void session.refetch()}/>}
     {models.isError&&<State kind="error" title={models.error.message} retry={()=>void models.refetch()}/>}
     <div className="gw-toolbar">
-      <label>模型 <select aria-label="模型" value={modelReady?selected:''} disabled={!!runningId||action.isPending||!models.isSuccess||!session.isSuccess} onChange={e=>action.mutate({kind:'model',modelId:e.target.value})}>
+      <label>模型 <select aria-label="模型" value={modelReady?selected:''} disabled={!!runningId||action.isPending||!models.isSuccess||!session.isSuccess} onChange={e=>submit({kind:'model',modelId:e.target.value})}>
         <option value="" disabled>请选择可用模型</option>
         {available.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
       </select></label>
@@ -147,8 +161,8 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
       onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft.trim());}}}/>
     <div className="gw-toolbar">
       <Button className="gw-send" disabled={!canSend||!draft.trim()} onClick={()=>send(draft.trim())}>发送</Button>
-      {runningId && <Button disabled={action.isPending} onClick={()=>action.mutate({kind:'stop',generationId:runningId})}>停止生成</Button>}
-      {last?.role==='assistant' && !runningId && <Button disabled={!canSend} onClick={()=>action.mutate({kind:'regenerate',messageId:last.id,key:retry?.kind==='regenerate'?retry.key:crypto.randomUUID()})}>重新生成</Button>}
+      {runningId && <Button disabled={action.isPending} onClick={()=>submit({kind:'stop',generationId:runningId})}>停止生成</Button>}
+      {last?.role==='assistant' && !runningId && <Button disabled={!canSend} onClick={()=>submit({kind:'regenerate',messageId:last.id,key:retry?.kind==='regenerate'&&retry.messageId===last.id?retry.key:crypto.randomUUID()})}>重新生成</Button>}
     </div>
   </>;
 }
@@ -173,11 +187,11 @@ export default function AssistantPanel(props:PanelProps){
     setSelected(null);setDeleting(null);setPage(1);
     void client.invalidateQueries({queryKey:['sessions',repositoryId]});
   },[client,repositoryId,storageKey]);
-  const create=useMutation({mutationFn:()=>chatService.create(repositoryId),onSuccess:s=>{
+  const create=useMutation({mutationFn:()=>chatService.create(repositoryId),onMutate:()=>captureDataEpoch(),onSuccess:(s,_vars,valid)=>{if(!valid?.())return;
     select(s.id);setPage(1);
     return client.invalidateQueries({queryKey:['sessions',repositoryId]});
   }});
-  const remove=useMutation({mutationFn:chatService.delete,onSuccess:onDeleted});
+  const remove=useMutation({mutationFn:chatService.delete,onMutate:()=>captureDataEpoch(),onSuccess:(_data,_vars,valid)=>{if(valid?.())onDeleted();}});
   return <section id="assistant" aria-label="AI 助手" className="gw-chat">
     <div className="gw-toolbar">
       <h2>AI 助手</h2>

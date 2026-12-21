@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {useBlocker} from 'react-router-dom';
 import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';
+import {captureDataEpoch,ApiError} from '../../services/http';
 import {settingsService} from '../../services/settings';
 import {Button,Confirm,State,Field,Toast} from '../../shared/WeeklyUI';
 import type {GithubSettings,GithubUpdate} from '../../services/contracts';
@@ -33,7 +34,9 @@ function GithubForm({saved}:{saved:GithubSettings}){
     mutationFn:()=>settingsService.saveGithub({
       revision:saved.revision,token_action:action,token:replacement,
     }),
-    onSuccess:data=>{
+    onMutate:()=>captureDataEpoch(),
+    onSuccess:(data,_vars,valid)=>{
+      if(!valid?.())return;
       client.setQueryData(githubKey,data);
       test.reset();
       setAction('keep');
@@ -70,7 +73,7 @@ function GithubForm({saved}:{saved:GithubSettings}){
     setNotice('');
   }
   const result=test.data?.draft_id===test.variables?test.data:undefined;
-  const saveError=save.isError&&<State kind="error" title={save.error.message}/>;
+  const saveError=save.isError&&<State kind="error" title={save.error instanceof ApiError && save.error.status===409?'配置版本冲突，请重新加载最新配置后保存':save.error.message}/>;
   return <section className={styles.panel}>
     <h2>GitHub 配置</h2>
     <p>当前 Token　{saved.token_mask??(saved.token_configured?'已配置':'未配置')}</p>
@@ -127,7 +130,7 @@ export default function GithubSettingsPage(){
     queryKey:githubKey,queryFn:({signal})=>settingsService.github(signal),
     refetchOnWindowFocus:false,refetchOnReconnect:false,
   });
-  if(query.isPending||query.isFetching)return <State kind="loading" title="加载 GitHub 配置"/>;
+  if(query.isPending)return <State kind="loading" title="加载 GitHub 配置"/>;
   if(query.isError)return <State kind="error" title={query.error.message} retry={()=>void query.refetch()}/>;
   return <GithubForm saved={query.data}/>;
 }

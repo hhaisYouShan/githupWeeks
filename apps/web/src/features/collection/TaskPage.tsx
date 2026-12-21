@@ -1,8 +1,9 @@
 import { label, Status } from './presentation';
 import { beijingTime } from '../weekly/board';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError, captureDataEpoch } from '../../services/http';
 import { collectionService } from '../../services/collection';
 import { Button, State, Confirm } from '../../shared/WeeklyUI';
 
@@ -11,6 +12,8 @@ export default function TaskPage() {
   const client = useQueryClient();
   const [rawId, setRawId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const confirmedTask = useRef<string | undefined>(undefined);
+  const lock = useRef(false);
   const detail = useQuery({
     queryKey: ['collection', 'detail', id],
     queryFn: ({ signal }) => collectionService.detail(id, signal),
@@ -32,17 +35,24 @@ export default function TaskPage() {
     queryFn: ({ signal }) => collectionService.overview(signal),
   });
   const retry = useMutation({
-    mutationFn: () =>
-      collectionService.retry(
-        id,
-        crypto.randomUUID(),
-        detail.data?.task.retry.confirmation_required ? overview.data?.active_collection?.id : undefined,
-      ),
-    onSuccess: () => {
+    mutationFn: (op: { id: string; key: string; task?: string }) => collectionService.retry(op.id, op.key, op.task),
+    onMutate: () => captureDataEpoch(),
+    onSettled: () => { lock.current = false; },
+    onSuccess: (_data, _op, valid) => {
+      if (!valid?.()) return;
       setConfirm(false);
       void client.invalidateQueries({ queryKey: ['collection'] });
     },
   });
+  function submit() {
+    if (lock.current || retry.isPending || !detail.data?.task.retry.allowed) return;
+    const task = detail.data.task.retry.confirmation_required ? overview.data?.active_collection?.id : undefined;
+    const previous = retry.variables;
+    const key = retry.error instanceof ApiError && retry.error.status === 0 &&
+      previous?.id === id && previous.task === task ? previous.key : crypto.randomUUID();
+    lock.current = true;
+    retry.mutate({ id, key, task });
+  }
   return (
     <>
       <Link to="/collection">返回采集管理</Link>
@@ -62,6 +72,8 @@ export default function TaskPage() {
               · 结束 {beijingTime(detail.data.task.finished_at ?? null)}
             </p>
             <p>{detail.data.task.error_message}</p>
+            {detail.data.task.error_code && <p>错误码：{detail.data.task.error_code}</p>}
+            {detail.data.recovery_message && <p role="status">{detail.data.recovery_message}</p>}
             {detail.data.task.task_type === 'collection' && (
               <p>
                 校验：{label(detail.data.validation_status)} · 原始 {detail.data.raw_item_count ?? '—'} · 解析{' '}
@@ -75,7 +87,7 @@ export default function TaskPage() {
                 (detail.data.task.retry.confirmation_required && !overview.isSuccess)
               }
               onClick={() =>
-                detail.data.task.retry.confirmation_required ? setConfirm(true) : retry.mutate()
+                detail.data.task.retry.confirmation_required ? (confirmedTask.current = overview.data?.active_collection?.id, setConfirm(true)) : submit()
               }
             >
               重试任务
@@ -87,6 +99,8 @@ export default function TaskPage() {
           {detail.data.attempts.map((a) => (
             <p key={a.id}>
               第 {a.attempt_no} 次 · <Status value={a.status} /> · {a.duration_ms ?? '—'} ms
+              {' · 开始 '}{beijingTime(a.started_at)}{' · 结束 '}{beijingTime(a.finished_at)}
+              {a.error_code && <> · {a.error_code}</>}
             </p>
           ))}
           {!!detail.data.raw_data_ids.length && <h2>原始数据</h2>}
@@ -122,7 +136,15 @@ export default function TaskPage() {
           title="确认重试"
           busy={retry.isPending}
           onCancel={() => setConfirm(false)}
-          onConfirm={() => retry.mutate()}
+          onConfirm={() => {
+            if (!detail.isSuccess || !detail.data.task.retry.allowed || retry.isPending ||
+                (detail.data.task.retry.confirmation_required && !overview.isSuccess)) {
+              setConfirm(false);
+              return;
+            }
+            if (confirmedTask.current !== overview.data?.active_collection?.id) { setConfirm(false); return; }
+            submit();
+          }}
         >
           确认重试失败任务。
         </Confirm>
