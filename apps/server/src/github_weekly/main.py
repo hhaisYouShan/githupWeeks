@@ -72,6 +72,29 @@ async def collection_loop(app: FastAPI, database: Database) -> None:
         await asyncio.sleep(0.5)
 
 
+def start_workers(app: FastAPI, database: Database) -> list[asyncio.Task[None]]:
+    workers: list[asyncio.Task[None]] = []
+    app.state.runtime.ready = True
+    workers.append(asyncio.create_task(collection_loop(app, database)))
+    models = ModelService(database, app.state.secrets)
+    app.state.chat = generation.ChatService(database, models)
+    workers.append(
+        asyncio.create_task(
+            introductions.worker(database, models, app.state.runtime)
+        )
+    )
+    settings = SettingsService(database, app.state.secrets)
+    for manual in (False, True):
+        workers.append(
+            asyncio.create_task(
+                enrichment.worker(
+                    database, settings, app.state.runtime, manual=manual
+                )
+            )
+        )
+    return workers
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings()
     root = config.data_dir.resolve()
@@ -82,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
         workers: list[asyncio.Task[None]] = []
+        app.state.workers = workers
         database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
@@ -124,24 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         error_type=type(exc).__name__,
                     )
                 else:
-                    app.state.runtime.ready = True
-                    workers.append(asyncio.create_task(collection_loop(app, database)))
-                    models = ModelService(database, app.state.secrets)
-                    app.state.chat = generation.ChatService(database, models)
-                    workers.append(
-                        asyncio.create_task(
-                            introductions.worker(database, models, app.state.runtime)
-                        )
-                    )
-                    settings = SettingsService(database, app.state.secrets)
-                    for manual in (False, True):
-                        workers.append(
-                            asyncio.create_task(
-                                enrichment.worker(
-                                    database, settings, app.state.runtime, manual=manual
-                                )
-                            )
-                        )
+                    workers.extend(start_workers(app, database))
             yield
         finally:
             app.state.runtime.ready = False
@@ -150,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await asyncio.gather(*workers, return_exceptions=True)
             logger.info("system.stopped", module="system", message="基础服务停止")
             try:
+                database = app.state.database
                 if database is not None:
                     if hasattr(app.state, "chat"):
                         await app.state.chat.shutdown()
