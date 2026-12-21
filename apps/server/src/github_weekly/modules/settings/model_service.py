@@ -6,7 +6,7 @@ import math
 from collections.abc import Coroutine
 from functools import wraps
 from time import monotonic, time
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 from uuid import UUID, uuid4
 
 import structlog
@@ -158,11 +158,41 @@ class ModelService:
             return await self._selection(session)
 
     @staticmethod
-    async def introduction_model(session: AsyncSession) -> AiModelConfigs | None:
+    async def introduction_resolution(
+        session: AsyncSession,
+    ) -> tuple[
+        AiModelConfigs | None,
+        Literal["MODEL_NOT_CONFIGURED", "MODEL_UNAVAILABLE"] | None,
+    ]:
+        """解析介绍生成模型及当前配置阻塞原因。"""
         selection = await ModelService._selection(session)
-        model_id = selection.introduction_model_id or selection.default_chat_model_id
-        model = await session.get(AiModelConfigs, str(model_id)) if model_id else None
-        return model if model and model.enabled else None
+
+        model_id = (
+            selection.introduction_model_id
+            or selection.default_chat_model_id
+        )
+
+        if not model_id:
+            return None, "MODEL_NOT_CONFIGURED"
+
+        model = await session.get(
+            AiModelConfigs,
+            str(model_id),
+        )
+
+        if model is None or not model.enabled:
+            return None, "MODEL_UNAVAILABLE"
+
+        return model, None
+
+    @staticmethod
+    async def introduction_model(
+        session: AsyncSession,
+    ) -> AiModelConfigs | None:
+        model, _ = await ModelService.introduction_resolution(
+            session,
+        )
+        return model
 
     @_managed
     async def provider_for(self, model: AiModelConfigs, *, chat: bool = False) -> AIProvider:

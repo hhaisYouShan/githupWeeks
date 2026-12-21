@@ -319,6 +319,18 @@ export interface RawData {
   fetched_at: number;
   text: string;
 }
+export type IntroductionWaitingReason =
+  | 'MODEL_NOT_CONFIGURED'
+  | 'MODEL_UNAVAILABLE'
+  | 'METADATA_PENDING'
+  | 'CHAT_IN_PROGRESS'
+  | 'SYSTEM_PAUSED'
+  | 'QUEUED';
+
+export type IntroductionWaitingCounts = Partial<
+  Record<IntroductionWaitingReason, number>
+>;
+
 export interface CollectionOverview {
   current_period: Period | null;
   next_scheduled_at: number | null;
@@ -328,6 +340,7 @@ export interface CollectionOverview {
   retry_remaining: number;
   metadata: WorkCounts;
   introductions: WorkCounts;
+  introduction_waiting_reasons: IntroductionWaitingCounts;
 }
 export interface WorkCounts {
   queued: number;

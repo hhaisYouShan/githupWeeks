@@ -374,6 +374,7 @@ manual_collection:ActionGate
 retry_remaining:int
 metadata:WorkCounts
 introductions:WorkCounts
+introduction_waiting_reasons:Record<string, number>
 ```
 
 ### WorkCounts
@@ -385,6 +386,54 @@ succeeded:int
 failed:int
 partial:int
 ```
+
+### 中文介绍排队原因
+
+GET /api/v1/collection/overview
+
+CollectionOverview 新增字段：
+
+introduction_waiting_reasons: Record<string, number>
+
+统计范围与 introductions.queued 一致，
+按每个项目最后一次有效介绍任务统计。
+每个排队任务只归入一个等待原因。
+没有排队任务时返回空对象。
+
+| 枚举 | 中文含义 |
+|---|---|
+| MODEL_NOT_CONFIGURED | 未配置介绍生成模型及默认问答模型 |
+| MODEL_UNAVAILABLE | 已选模型不存在或已禁用 |
+| METADATA_PENDING | 等待项目资料或 README 采集 |
+| CHAT_IN_PROGRESS | 等待用户问答结束 |
+| SYSTEM_PAUSED | 系统暂停 |
+| QUEUED | 正常排队或尚未到执行时间 |
+
+判断优先级为系统暂停、尚未到执行时间、项目资料等待、
+模型配置状态、用户问答、正常排队。
+
+模型配置状态不包含实时网络探测结果。
+
+响应示例：
+
+    {
+      "introductions": {
+        "queued": 15,
+        "running": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "partial": 0
+      },
+      "introduction_waiting_reasons": {
+        "MODEL_NOT_CONFIGURED": 12,
+        "METADATA_PENDING": 3
+      }
+    }
+
+配置可用模型后，后台消费者将自动领取已有符合条件的任务。
+
+介绍生成期间 README 更新时，保留成功生成的内容和实际使用的
+来源哈希，查询层根据最新来源哈希展示待更新状态。
 
 ### TaskAccepted
 

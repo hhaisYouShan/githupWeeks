@@ -6,10 +6,85 @@ import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, captureDataEpoch } from '../../services/http';
-import { settingsService } from '../../services/settings';
 import { collectionService } from '../../services/collection';
-import type { TaskStatus, TaskType } from '../../services/contracts';
+import type {
+  IntroductionWaitingCounts,
+  IntroductionWaitingReason,
+  TaskStatus,
+  TaskType,
+} from '../../services/contracts';
 import { Button, State, Confirm, Pagination } from '../../shared/WeeklyUI';
+
+const introductionWaitingLabels: Record<
+  IntroductionWaitingReason,
+  string
+> = {
+  MODEL_NOT_CONFIGURED: '等待配置 AI 模型',
+  MODEL_UNAVAILABLE: '已选择的 AI 模型不可用',
+  METADATA_PENDING: '等待项目资料或 README 采集完成',
+  CHAT_IN_PROGRESS: '等待 AI 助手问答结束',
+  SYSTEM_PAUSED: '系统已暂停任务执行',
+  QUEUED: '正常排队中',
+};
+
+const introductionWaitingOrder: IntroductionWaitingReason[] = [
+  'MODEL_NOT_CONFIGURED',
+  'MODEL_UNAVAILABLE',
+  'METADATA_PENDING',
+  'CHAT_IN_PROGRESS',
+  'SYSTEM_PAUSED',
+  'QUEUED',
+];
+
+function IntroductionWaitingStatus({
+  queued,
+  reasons,
+}: {
+  queued: number;
+  reasons?: IntroductionWaitingCounts;
+}) {
+  if (queued <= 0) return null;
+
+  const counts = reasons ?? {};
+
+  const visibleReasons = introductionWaitingOrder.filter(
+    reason => (counts[reason] ?? 0) > 0,
+  );
+
+  const needsModel =
+    (counts.MODEL_NOT_CONFIGURED ?? 0) > 0 ||
+    (counts.MODEL_UNAVAILABLE ?? 0) > 0;
+
+  const classified = visibleReasons.reduce(
+    (total, reason) => total + (counts[reason] ?? 0),
+    0,
+  );
+
+  return (
+    <div role="status" aria-live="polite">
+      {visibleReasons.map(reason => (
+        <p key={reason}>
+          {introductionWaitingLabels[reason]}
+          {' · '}
+          {counts[reason]} 个
+        </p>
+      ))}
+
+      {classified < queued && (
+        <p>其他等待任务 · {queued - classified} 个</p>
+      )}
+
+      {needsModel && (
+        <p>
+          <Link to="/settings?tab=models">
+            前往配置 AI 模型
+          </Link>
+          ，保存可用模型后将自动继续生成。
+        </p>
+      )}
+    </div>
+  );
+}
 
 const statuses: TaskStatus[] = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted'];
 const types: TaskType[] = [
@@ -36,8 +111,6 @@ export default function CollectionPage() {
     queryFn: ({ signal }) => collectionService.overview(signal),
     refetchInterval: 5000,
   });
-  const selection = useQuery({queryKey:['settings','selection'],queryFn:({signal})=>settingsService.selection(signal),refetchInterval:5000});
-  const models = useQuery({queryKey:['models'],queryFn:({signal})=>settingsService.models(signal),refetchInterval:5000});
   const tasks = useQuery({
     queryKey: ['collection', 'tasks', page, type, status],
     queryFn: ({ signal }) => collectionService.tasks(page, type, status, signal),
@@ -64,9 +137,6 @@ export default function CollectionPage() {
     action.mutate({ kind, key, task });
   }
   const data = overview.data;
-  const configured = selection.isSuccess && models.isSuccess;
-  const effectiveModel = selection.data?.introduction_model_id ?? selection.data?.default_chat_model_id;
-  const missingModel = configured && !models.data.some(m=>m.enabled && m.id===effectiveModel);
   return (
     <>
       <h1>采集管理</h1>
@@ -124,8 +194,10 @@ export default function CollectionPage() {
               </section>
               <section>
                 <Progress title="中文介绍" counts={data.introductions} />
-                {missingModel && <p role="status">当前未配置可用的介绍生成模型。<Link to="/settings?tab=models">配置 AI 模型</Link></p>}
-                {data.introductions.queued > 0 && <p>等待任务 {data.introductions.queued} 个。服务端暂未返回具体等待原因。</p>}
+                <IntroductionWaitingStatus
+                  queued={data.introductions.queued}
+                  reasons={data.introduction_waiting_reasons}
+                />
                 <Button
                   disabled={!data.introductions.failed || action.isPending}
                   onClick={() => submit('introductions')}

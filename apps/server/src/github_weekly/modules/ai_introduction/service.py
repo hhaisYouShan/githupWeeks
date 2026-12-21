@@ -29,6 +29,28 @@ from github_weekly.shared.time import new_id, utc_ms
 
 logger = structlog.get_logger(__name__)
 KIND = "introduction_generate"
+ACTIVE_STATUSES = ("queued", "running")
+
+
+def pending_source_repositories():
+    """仍有项目资料或 README 任务的项目。"""
+    return select(Tasks.repository_id).where(
+        Tasks.task_type.in_(enrichment.GITHUB_KINDS),
+        Tasks.status.in_(ACTIVE_STATUSES),
+        Tasks.repository_id.is_not(None),
+    )
+
+
+async def chat_in_progress(session: AsyncSession) -> bool:
+    """用户问答优先于后台介绍生成。"""
+    generation_id = await session.scalar(
+        select(ChatGenerations.id)
+        .where(ChatGenerations.status.in_(ACTIVE_STATUSES))
+        .limit(1)
+    )
+    return generation_id is not None
+
+
 PROMPT = (
     "你是开源周榜编辑。只输出一段简体中文，三句话，共约100字，最多150字。"
     "第一句写项目名称、是什么和适用人群。第二句解释它解决的具体问题。第三句介绍一两个核心功能。"
@@ -107,9 +129,7 @@ async def run_one(
         if stop is not None and stop.is_set():
             return False
         # 只等当前项目的资料，其他仓库仍可继续采集。未配置时保留队列，首次配置后自动接续。
-        waiting = select(Tasks.repository_id).where(
-            Tasks.task_type.in_(enrichment.GITHUB_KINDS), Tasks.status.in_(("queued", "running"))
-        )
+        waiting = pending_source_repositories()
         task = await session.scalar(
             select(Tasks)
             .where(
@@ -132,11 +152,7 @@ async def run_one(
             queue.finish(session, task, now, "cancelled", "再次上榜复用已有中文介绍")
             return True
         model = await models.introduction_model(session)
-        if not model or await session.scalar(
-            select(ChatGenerations.id)
-            .where(ChatGenerations.status.in_(("queued", "running")))
-            .limit(1)
-        ):
+        if not model or await chat_in_progress(session):
             return False
         payload, desc_hash, readme_hash = await sources(session, repo)
         if stop is not None and stop.is_set():
@@ -197,15 +213,29 @@ async def run_one(
             return True
         assert execution is not None
         latest_repo = await session.get(Repositories, repo.id)
+
         if not code:
             if not latest_repo or latest_repo.identity_status == "merged":
                 code = "INVALID_INTRODUCTION"
             else:
-                latest_payload, latest_desc_hash, latest_readme_hash = await sources(
-                    session, latest_repo
+                latest_payload, latest_desc_hash, _ = await sources(
+                    session,
+                    latest_repo,
                 )
-                if (latest_payload, latest_desc_hash, latest_readme_hash) != (
-                    payload, desc_hash, readme_hash
+
+                original_fields = json.loads(payload)
+                latest_fields = json.loads(latest_payload)
+
+                # README 在模型生成期间可能被后台任务刷新。
+                # 有效生成结果应保留生成时的来源哈希，
+                # 由查询层比较当前 README 哈希并展示待更新。
+                original_fields.pop("readme_excerpt", None)
+                latest_fields.pop("readme_excerpt", None)
+
+                # 保留非 README 上下文变化的原有保护。
+                if (
+                    original_fields != latest_fields
+                    or latest_desc_hash != desc_hash
                 ):
                     code = "INVALID_INTRODUCTION"
         saved.generation_status = "failed" if code else "succeeded"

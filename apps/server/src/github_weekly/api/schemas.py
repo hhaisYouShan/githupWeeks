@@ -354,6 +354,16 @@ class RawData(Contract):
     text: str
 
 
+IntroductionWaitingReason = Literal[
+    "MODEL_NOT_CONFIGURED",
+    "MODEL_UNAVAILABLE",
+    "METADATA_PENDING",
+    "CHAT_IN_PROGRESS",
+    "SYSTEM_PAUSED",
+    "QUEUED",
+]
+
+
 class CollectionOverview(Contract):
     """CollectionOverview 接口数据结构。"""
 
@@ -365,6 +375,10 @@ class CollectionOverview(Contract):
     retry_remaining: int
     metadata: WorkCounts
     introductions: WorkCounts
+    introduction_waiting_reasons: dict[
+        IntroductionWaitingReason,
+        int,
+    ] = Field(default_factory=dict)
 
 
 class WorkCounts(Contract):

@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import Tasks
@@ -15,6 +15,9 @@ from github_weekly.infrastructure.github.trending import (
     TRENDING_URL,
     TrendingFetchError,
     fetch_trending,
+)
+from github_weekly.modules.ai_introduction.waiting import (
+    introduction_waiting_reasons,
 )
 from github_weekly.modules.collection.parser import (
     TrendingItem,
@@ -55,6 +58,9 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
     """采集管理概览。"""
     now = request.app.state.clock()
     async with ready_database(request).transaction() as session:
+        # 概览统计和等待原因必须读取同一个 SQLite 快照。
+        await session.execute(text("BEGIN"))
+
         period = await current_period(session, now)
         gate = await policy.manual_gate(session, now)
         last = await session.scalar(
@@ -89,6 +95,11 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
                 failed=values.get("failed", 0) + values.get("interrupted", 0),
                 partial=values.get("partial", 0),
             )
+        waiting_reasons = await introduction_waiting_reasons(
+            session,
+            now,
+        )
+
         period_id = str(period.id) if period else None
         data = CollectionOverview(
             current_period=period,
@@ -99,6 +110,7 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
             retry_remaining=len(policy.RETRY_MINUTES) - period.retry_used if period else 0,
             metadata=counts["metadata_refresh"],
             introductions=counts["introduction_generate"],
+            introduction_waiting_reasons=waiting_reasons,
         )
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)
 

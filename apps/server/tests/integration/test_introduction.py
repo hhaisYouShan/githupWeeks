@@ -183,3 +183,276 @@ async def test_repeat_appearance_reuses_old_introduction(db, tmp_path, monkeypat
         async with db.transaction() as session:
             saved = await session.get(RepositoryIntroductions, RID)
             assert saved.content == INTRO and saved.source_readme_hash == "older"
+
+
+async def test_overview_waiting_without_model(
+    db,
+    tmp_path,
+    monkeypatch,
+):
+    generate = AsyncMock(return_value=INTRO)
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(
+        app,
+        base_url="http://localhost",
+    ) as client:
+        response = client.get("/api/v1/collection/overview")
+
+        assert response.status_code == 200, response.text
+
+        data = response.json()["data"]
+
+        assert data["introductions"]["queued"] == 1
+
+        assert data["introduction_waiting_reasons"] == {
+            "MODEL_NOT_CONFIGURED": 1,
+        }
+
+        assert sum(
+            data["introduction_waiting_reasons"].values()
+        ) == data["introductions"]["queued"]
+
+        generate.assert_not_awaited()
+
+
+async def test_overview_resumes_existing_task_after_model_saved(
+    db,
+    tmp_path,
+    monkeypatch,
+):
+    generate = AsyncMock(return_value=INTRO)
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(
+        app,
+        base_url="http://localhost",
+    ) as client:
+        before = client.get("/api/v1/collection/overview")
+
+        assert before.status_code == 200
+        assert before.json()["data"][
+            "introduction_waiting_reasons"
+        ] == {
+            "MODEL_NOT_CONFIGURED": 1,
+        }
+
+        original = client.get(f"/api/v1/tasks/{AUTO}")
+
+        assert original.status_code == 200
+        assert original.json()["data"]["task"]["status"] == "queued"
+
+        created = client.post(
+            "/api/v1/settings/models",
+            json=MODEL,
+        )
+
+        assert created.status_code == 201, created.text
+
+        # 必须由已有任务自动继续，禁止通过重建任务完成。
+        wait_for_task(client, AUTO)
+
+        after = client.get("/api/v1/collection/overview")
+
+        assert after.status_code == 200
+
+        data = after.json()["data"]
+
+        assert data["introductions"]["queued"] == 0
+        assert data["introductions"]["succeeded"] == 1
+        assert data["introduction_waiting_reasons"] == {}
+
+        generate.assert_awaited_once()
+
+        async with db.transaction() as session:
+            saved = await session.get(
+                RepositoryIntroductions,
+                RID,
+            )
+
+            assert saved is not None
+            assert saved.content == INTRO
+            assert saved.generation_status == "succeeded"
+            assert saved.source_readme_hash == HASH
+
+
+async def test_invalid_introduction_still_fails(
+    db,
+    tmp_path,
+    monkeypatch,
+):
+    generate = AsyncMock(return_value="invalid english output")
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(
+        app,
+        base_url="http://localhost",
+    ) as client:
+        created = client.post(
+            "/api/v1/settings/models",
+            json=MODEL,
+        )
+
+        assert created.status_code == 201
+
+        wait_for_task(client, AUTO, "failed")
+
+        async with db.transaction() as session:
+            saved = await session.get(
+                RepositoryIntroductions,
+                RID,
+            )
+
+            assert saved is not None
+            assert saved.generation_status == "failed"
+            assert saved.error_code == "INVALID_INTRODUCTION"
+            assert not saved.content
+
+
+async def test_future_introduction_is_normally_queued(
+    db,
+):
+    from github_weekly.modules.ai_introduction.waiting import (
+        introduction_waiting_reasons,
+    )
+
+    now = utc_ms()
+
+    async with db.transaction(immediate=True) as session:
+        task = await session.get(Tasks, AUTO)
+        assert task is not None
+
+        task.available_at = now + 60_000
+
+    async with db.transaction() as session:
+        reasons = await introduction_waiting_reasons(
+            session,
+            now,
+        )
+
+        assert reasons == {"QUEUED": 1}
+
+
+async def test_metadata_task_blocks_introduction(
+    db,
+):
+    from github_weekly.modules.ai_introduction.waiting import (
+        introduction_waiting_reasons,
+    )
+
+    now = utc_ms()
+    metadata_id = str(new_id())
+
+    async with db.transaction(immediate=True) as session:
+        session.add(
+            Tasks(
+                id=metadata_id,
+                task_type="metadata_refresh",
+                trigger_type="post_collection",
+                repository_id=RID,
+                status="queued",
+                idempotency_key=metadata_id,
+                payload_json="{}",
+                available_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    async with db.transaction() as session:
+        reasons = await introduction_waiting_reasons(
+            session,
+            now,
+        )
+
+        assert reasons == {"METADATA_PENDING": 1}
+        assert sum(reasons.values()) == 1
+
+
+async def test_system_paused_waiting_reason(
+    db,
+    monkeypatch,
+):
+    from github_weekly.modules.ai_introduction import waiting
+
+    monkeypatch.setattr(
+        waiting.policy,
+        "paused",
+        AsyncMock(return_value=True),
+    )
+
+    async with db.transaction() as session:
+        reasons = await waiting.introduction_waiting_reasons(
+            session,
+            utc_ms(),
+        )
+
+        assert reasons == {"SYSTEM_PAUSED": 1}
+
+
+async def test_chat_priority_waiting_reason(
+    db,
+    monkeypatch,
+):
+    from unittest.mock import Mock
+
+    from github_weekly.modules.ai_introduction import waiting
+
+    monkeypatch.setattr(
+        waiting.policy,
+        "paused",
+        AsyncMock(return_value=False),
+    )
+
+    monkeypatch.setattr(
+        waiting.ModelService,
+        "introduction_resolution",
+        AsyncMock(return_value=(Mock(), None)),
+    )
+
+    monkeypatch.setattr(
+        waiting,
+        "chat_in_progress",
+        AsyncMock(return_value=True),
+    )
+
+    async with db.transaction() as session:
+        reasons = await waiting.introduction_waiting_reasons(
+            session,
+            utc_ms(),
+        )
+
+        assert reasons == {"CHAT_IN_PROGRESS": 1}
+
+
+async def test_unavailable_model_waiting_reason(
+    db,
+    monkeypatch,
+):
+    from github_weekly.modules.ai_introduction import waiting
+
+    monkeypatch.setattr(
+        waiting.policy,
+        "paused",
+        AsyncMock(return_value=False),
+    )
+
+    monkeypatch.setattr(
+        waiting.ModelService,
+        "introduction_resolution",
+        AsyncMock(return_value=(None, "MODEL_UNAVAILABLE")),
+    )
+
+    async with db.transaction() as session:
+        reasons = await waiting.introduction_waiting_reasons(
+            session,
+            utc_ms(),
+        )
+
+        assert reasons == {"MODEL_UNAVAILABLE": 1}
