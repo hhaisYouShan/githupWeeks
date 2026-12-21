@@ -165,7 +165,11 @@ async def run_one(db: Database, models: ModelService) -> bool:
             {"role": "user", "content": payload + "\n\n请只写三句连贯的中文介绍，合计约100字。"},
         ]
         content = (await provider.generate(messages)).strip()
-        if not re.search(r"[\u4e00-\u9fff]", content) or "<think>" in content:
+        if (
+            not re.search(r"[\u4e00-\u9fff]", content)
+            or "<think>" in content
+            or len(content) > 150
+        ):
             code = "INVALID_INTRODUCTION"
     except (ProviderError, APIError) as exc:
         code = exc.code
@@ -186,6 +190,18 @@ async def run_one(db: Database, models: ModelService) -> bool:
             queue.finish(session, current, end, "cancelled", "已由新结果替代", execution)
             return True
         assert execution is not None
+        latest_repo = await session.get(Repositories, repo.id)
+        if not code:
+            if not latest_repo or latest_repo.identity_status == "merged":
+                code = "INVALID_INTRODUCTION"
+            else:
+                latest_payload, latest_desc_hash, latest_readme_hash = await sources(
+                    session, latest_repo
+                )
+                if (latest_payload, latest_desc_hash, latest_readme_hash) != (
+                    payload, desc_hash, readme_hash
+                ):
+                    code = "INVALID_INTRODUCTION"
         saved.generation_status = "failed" if code else "succeeded"
         saved.error_code, saved.updated_at = code, end
         if not code:
