@@ -1,5 +1,7 @@
 /** V1 fetch transport. Generated path types are supplied by schema.d.ts. */
 import type { paths } from './schema';
+import { ApiError } from '../http';
+export { ApiError } from '../http';
 
 type Method = 'get' | 'post' | 'put' | 'delete' | 'patch';
 type Operation<P extends keyof paths, M extends Method> = NonNullable<paths[P][M & keyof paths[P]]>;
@@ -15,12 +17,6 @@ type RequiredField<K extends string, T> = [T] extends [never] ? { [P in K]?: nev
 type Options<O> = RequiredField<'path', Param<O, 'path'>> &
   RequiredField<'query', Param<O, 'query'>> & RequiredField<'body', Body<O>> & { signal?: AbortSignal };
 
-export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly payload: unknown,
-    public readonly requestId: string | null) {
-    super('API request failed: ' + status);
-  }
-}
 
 export async function request<P extends keyof paths, M extends Method & keyof paths[P]>(
   path: P, method: M, options: Options<Operation<P, M>>,
@@ -37,16 +33,26 @@ export async function request<P extends keyof paths, M extends Method & keyof pa
     if (value != null) query.set(key, String(value));
   }
   const multipart = opts.body instanceof FormData;
-  const response = await fetch(url + (query.size ? '?' + query : ''), {
+  let response: Response;
+  try {
+    response = await fetch(url + (query.size ? '?' + query : ''), {
     method: method.toUpperCase(), signal: opts.signal,
     headers: opts.body !== undefined && !multipart ? { 'Content-Type': 'application/json' } : undefined,
     body: opts.body === undefined ? undefined : multipart ? opts.body as FormData : JSON.stringify(opts.body),
   });
+  } catch (error) {
+    if (opts.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+    throw new ApiError(0, null, null, '网络连接失败');
+  }
+  opts.signal?.throwIfAborted();
   const json = response.headers.get('content-type')?.includes('application/json');
   if (!response.ok) {
-    const payload: unknown = json ? await response.json() : null;
+    const payload: unknown = json ? await response.json().catch(() => null) : null;
+    opts.signal?.throwIfAborted();
     throw new ApiError(response.status, payload, response.headers.get('X-Request-ID'));
   }
   const binary = url.endsWith('/download') || url.endsWith('/data/export');
-  return (json && !binary ? await response.json() : await response.blob()) as Success<Operation<P, M>>;
+  const result: unknown = json && !binary ? await response.json() : await response.blob();
+  opts.signal?.throwIfAborted();
+  return result as Success<Operation<P, M>>;
 }
