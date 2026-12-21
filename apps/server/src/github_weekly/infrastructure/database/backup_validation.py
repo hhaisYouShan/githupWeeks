@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from .models import Base
+from .schema_validation import validate_schema
 
 MAX_DATABASE_BYTES = 8 * 1024**3
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -131,6 +132,7 @@ def validate_archive(archive: Path, destination: Path, schema_version: str) -> N
             if {name for name, kind in objects if kind == "view"} != {"effective_snapshot_items"}:
                 raise ValueError("Unexpected database views")
             validate_history_triggers(db)
+            validate_schema(db)
             for name, table in Base.metadata.tables.items():
                 columns = db.execute("SELECT name FROM pragma_table_xinfo(?)", (name,)).fetchall()
                 if {column[0] for column in columns} != set(table.columns.keys()):
