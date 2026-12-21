@@ -89,7 +89,7 @@ class HTTPProvider:
                 response = await client.post(self._url(), json=self._payload(messages, False))
                 self._check(response)
                 data = response.json()
-                if not isinstance(data, dict):
+                if not isinstance(data, dict) or data.get("error"):
                     raise ValueError()
                 if self.config.provider == "ollama":
                     if data.get("done") is False or data.get("done_reason", "stop") != "stop":
@@ -108,7 +108,7 @@ class HTTPProvider:
                 return result
         except (httpx.TimeoutException, TimeoutError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
 
     async def stream(self, messages: Sequence[ChatMessage]) -> AsyncIterator[str]:
@@ -126,7 +126,7 @@ class HTTPProvider:
                             continue
                         if self.config.provider == "ollama":
                             data = json.loads(line)
-                            if data.get("error"):
+                            if not isinstance(data, dict) or data.get("error"):
                                 raise ValueError()
                             content = data.get("message", {}).get("content", "")
                             if not isinstance(content, str):
@@ -142,7 +142,7 @@ class HTTPProvider:
                             if payload == "[DONE]":
                                 return
                             data = json.loads(payload)
-                            if data.get("error"):
+                            if not isinstance(data, dict) or data.get("error"):
                                 raise ValueError()
                             choices = data.get("choices", [])
                             if choices:
