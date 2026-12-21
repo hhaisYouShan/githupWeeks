@@ -25,8 +25,7 @@ export default function App() {
     refetchInterval: 15000,
     retry: false,
   });
-  const epoch = useRef<string | null>(null);
-  const [acceptedEpoch, setAcceptedEpoch] = useState<string | null>(null);
+  const [acceptedEpoch, setAcceptedEpoch] = useState<string | null | undefined>(undefined);
   const nextEpoch = status.data?.data_epoch ?? null;
   const state = status.data?.data;
   const available = status.isSuccess && !!state?.ready && !state.maintenance_mode;
@@ -35,17 +34,17 @@ export default function App() {
     let active = true;
     const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== 'system-status' };
     if (!available) {
+      setAcceptedEpoch(undefined);
       void client.cancelQueries(filter);
-    } else if (epoch.current !== nextEpoch) {
+    } else if (acceptedEpoch !== nextEpoch) {
       void client.cancelQueries(filter).then(() => {
         if (!active) return;
         client.removeQueries(filter);
-        epoch.current = nextEpoch;
         setAcceptedEpoch(nextEpoch);
       });
     }
     return () => { active = false; };
-  }, [available, nextEpoch, client]);
+  }, [available, nextEpoch, acceptedEpoch, client]);
   const weekly = location.pathname === '/' || location.pathname.startsWith('/weekly/');
   const links = [
     ['/', '每周榜单', 'board'],
