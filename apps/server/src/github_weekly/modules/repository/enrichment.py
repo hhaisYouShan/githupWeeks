@@ -14,7 +14,11 @@ from github_weekly.infrastructure.database.models import (
 )
 from github_weekly.infrastructure.github.repository import GitHubFetchError, ReadmeFile
 from github_weekly.modules.collection.parser import NAME
-from github_weekly.modules.repository.identity import IdentityConflict, confirm_identity
+from github_weekly.modules.repository.identity import (
+    IdentityConflict,
+    IdentityMergeDeferred,
+    confirm_identity,
+)
 from github_weekly.shared.time import new_id
 
 MISSING = object()
@@ -96,6 +100,8 @@ async def save_metadata(
     if isinstance(result, dict):
         try:
             repo = await _identify(session, repo, task, result, now)
+        except IdentityMergeDeferred:
+            return "IDENTITY_MERGE_DEFERRED"
         except IdentityConflict:
             return "IDENTITY_CONFLICT"
         except GitHubFetchError as exc:

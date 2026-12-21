@@ -15,11 +15,16 @@ from github_weekly.modules.repository.merge_data import (
     has_inflight_content,
     merge_repository_data,
 )
+from github_weekly.modules.task import queue
 from github_weekly.shared.time import new_id
 
 
 class IdentityConflict(ValueError):
     """当前观察到的 GitHub 身份无法安全关联。"""
+
+
+class IdentityMergeDeferred(IdentityConflict):
+    """因内容任务仍在执行，需要稍后继续身份归并。"""
 
 
 async def _remember_name(
@@ -165,20 +170,95 @@ async def _merge_active_tasks(
     session: AsyncSession,
     source_id: str,
     target_id: str,
+    observed_at: int,
 ) -> None:
-    """调整仍在执行的项目任务，不改写历史任务。"""
+    """归并项目任务，取消重复自动任务并保留执行历史。"""
 
     tasks = (
         await session.scalars(
-            select(Tasks).where(
-                Tasks.repository_id == source_id,
+            select(Tasks)
+            .where(
+                Tasks.repository_id.in_(
+                    (source_id, target_id)
+                ),
                 Tasks.status.in_(("queued", "running")),
+            )
+            .order_by(
+                Tasks.created_at,
+                Tasks.id,
             )
         )
     ).all()
 
+    content_kinds = {
+        "metadata_refresh",
+        "readme_refresh",
+        "introduction_generate",
+    }
+
     for task in tasks:
-        task.repository_id = target_id
+        if task.repository_id == source_id:
+            task.repository_id = target_id
+
+    for kind in content_kinds:
+        same_kind = [
+            task
+            for task in tasks
+            if task.task_type == kind
+        ]
+
+        if len(same_kind) <= 1:
+            continue
+
+        running = [
+            task
+            for task in same_kind
+            if task.status == "running"
+        ]
+
+        manual = [
+            task
+            for task in same_kind
+            if task.status == "queued"
+            and task.trigger_type != "post_collection"
+        ]
+
+        automatic = [
+            task
+            for task in same_kind
+            if task.status == "queued"
+            and task.trigger_type == "post_collection"
+        ]
+
+        if not automatic:
+            continue
+
+        # 保留正在执行或用户明确请求的任务。
+        # 只有自动任务时，保留优先级最高的一项。
+        if running or manual:
+            redundant = automatic
+        else:
+            automatic.sort(
+                key=lambda task: (
+                    -task.priority,
+                    task.available_at,
+                    task.created_at,
+                    task.id,
+                )
+            )
+
+            redundant = automatic[1:]
+
+        for duplicate in redundant:
+            queue.finish(
+                session,
+                duplicate,
+                observed_at,
+                "cancelled",
+                "项目身份归并，取消重复自动任务",
+            )
+
+    await session.flush()
 
 
 async def _merge_identity(
@@ -249,7 +329,7 @@ async def _merge_identity(
         source.id,
         target.id,
     ):
-        raise IdentityConflict(
+        raise IdentityMergeDeferred(
             "repository content is being refreshed"
         )
 
@@ -277,6 +357,7 @@ async def _merge_identity(
         session,
         source.id,
         target.id,
+        observed_at,
     )
 
     source.identity_status = "merged"

@@ -17,7 +17,7 @@ from github_weekly.modules.snapshot.queries import _items, periods
 from github_weekly.modules.task import enrichment
 
 from .errors import APIError
-from .favorite import canonical_id
+from github_weekly.modules.repository.resolution import canonical_id
 from .schemas import (
     ActionGate,
     Detail,

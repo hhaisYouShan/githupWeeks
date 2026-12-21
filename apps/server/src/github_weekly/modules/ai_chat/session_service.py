@@ -4,7 +4,7 @@ import json
 from time import time
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.api.errors import APIError
@@ -17,8 +17,8 @@ from github_weekly.infrastructure.database.models import (
     ChatGenerations,
     ChatMessages,
     ChatSessions,
-    Repositories,
 )
+from github_weekly.modules.repository.resolution import canonical_id
 
 
 async def sources_for(db: AsyncSession, generation_id: str) -> list[ContextSource]:
@@ -71,8 +71,10 @@ class SessionService:
 
     async def create(self, repository_id: UUID, model_id: UUID | None) -> Session:
         async with self.database.transaction(immediate=True) as db:
-            if await db.get(Repositories, str(repository_id)) is None:
-                raise APIError(404, "REPOSITORY_NOT_FOUND", "项目不存在")
+            resolved_id = await canonical_id(
+                db,
+                repository_id,
+            )
             if model_id is None:
                 setting = await db.get(AppSettings, "default_chat_model_id")
                 value = json.loads(setting.value_json) if setting else None
@@ -83,7 +85,7 @@ class SessionService:
             now = int(time() * 1000)
             row = ChatSessions(
                 id=str(uuid4()),
-                repository_id=str(repository_id),
+                repository_id=resolved_id,
                 title="新会话",
                 selected_model_id=model.id if model else None,
                 selected_model_name=model.name if model else None,
@@ -100,9 +102,14 @@ class SessionService:
 
     async def list(self, repository_id: UUID, page: int) -> Page[Session]:
         async with self.database.transaction() as db:
-            if await db.get(Repositories, str(repository_id)) is None:
-                raise APIError(404, "REPOSITORY_NOT_FOUND", "项目不存在")
-            condition = ChatSessions.repository_id == str(repository_id)
+            await db.execute(text("BEGIN"))
+
+            resolved_id = await canonical_id(
+                db,
+                repository_id,
+            )
+
+            condition = ChatSessions.repository_id == resolved_id
             total = (
                 await db.scalar(select(func.count()).select_from(ChatSessions).where(condition))
                 or 0

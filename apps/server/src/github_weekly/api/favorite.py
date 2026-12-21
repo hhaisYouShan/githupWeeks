@@ -5,16 +5,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.infrastructure.database.models import (
     Favorites,
-    Repositories,
-    RepositoryRedirects,
 )
+from github_weekly.modules.repository.resolution import canonical_id
 from github_weekly.modules.snapshot.queries import _items, periods
 
-from .errors import APIError
 from .schemas import (
     Envelope,
     ErrorResponse,
@@ -120,22 +117,6 @@ async def add_favorite(repository_id: UUID, request: Request) -> Envelope[Favori
 async def remove_favorite(repository_id: UUID, request: Request) -> Envelope[FavoriteState]:
     """幂等取消。"""
     return await change_favorite(repository_id, request, False)
-
-
-async def canonical_id(session: AsyncSession, repository_id: UUID) -> str:
-    """跟随已持久化重定向，不凭名称猜测身份。"""
-    current = str(repository_id)
-    visited: set[str] = set()
-    while current not in visited:
-        visited.add(current)
-        repo = await session.get(Repositories, current)
-        if repo is None:
-            raise APIError(404, "REPOSITORY_NOT_FOUND", "项目不存在")
-        redirect = await session.get(RepositoryRedirects, current)
-        if redirect is None:
-            return current
-        current = redirect.target_repository_id
-    raise APIError(500, "INTERNAL_ERROR", "项目身份重定向异常")
 
 
 async def change_favorite(

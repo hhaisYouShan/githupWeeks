@@ -29,6 +29,16 @@ from github_weekly.shared.time import new_id, utc_ms
 GITHUB_KINDS = ("metadata_refresh", "readme_refresh")
 KINDS = (*GITHUB_KINDS, "introduction_generate")
 MANUAL_README = (Tasks.task_type == "readme_refresh") & (Tasks.trigger_type != "post_collection")
+IDENTITY_MERGE_RETRY_SECONDS = (
+    5,
+    10,
+    20,
+    30,
+    60,
+    60,
+    60,
+    60,
+)
 logger = structlog.get_logger(__name__)
 
 
@@ -112,7 +122,12 @@ async def enqueue(
     for old in pending:
         if kind != "readme_refresh" or old.trigger_type != "post_collection":
             raise APIError(409, "CONFLICT", "项目已有刷新任务")
-        attempt = await session.scalar(select(TaskAttempts).where(TaskAttempts.task_id == old.id))
+        attempt = await session.scalar(
+            select(TaskAttempts).where(
+                TaskAttempts.task_id == old.id,
+                TaskAttempts.status == "running",
+            )
+        )
         queue.finish(session, old, now, "cancelled", "已由手动刷新替代", attempt)
     task = Tasks(
         id=str(new_id()),
@@ -161,11 +176,64 @@ async def retry_batch(
     return sorted(tasks)
 
 
+def _defer_identity_merge(
+    session: AsyncSession,
+    task: Tasks,
+    attempt: TaskAttempts,
+    now: int,
+) -> bool:
+    """结束当前尝试，在原任务上持久化下一次执行时间。"""
+
+    index = attempt.attempt_no - 1
+
+    if index < 0:
+        raise ValueError("invalid attempt number")
+
+    if index >= len(IDENTITY_MERGE_RETRY_SECONDS):
+        return False
+
+    delay = IDENTITY_MERGE_RETRY_SECONDS[index]
+
+    attempt.status = "interrupted"
+    attempt.finished_at = now
+    attempt.duration_ms = max(
+        0,
+        now - attempt.started_at,
+    )
+    attempt.error_code = "IDENTITY_CONFLICT"
+    attempt.error_message = "等待关联项目的内容任务完成"
+
+    task.status = "queued"
+    task.available_at = now + delay * 1000
+    task.updated_at = now
+    task.started_at = None
+    task.finished_at = None
+    task.error_code = None
+    task.error_message = None
+
+    queue.event(
+        session,
+        task,
+        now,
+        "identity_merge_deferred",
+        "项目内容正在刷新，稍后自动继续身份归并",
+        attempt.id,
+        retry_after_seconds=delay,
+        attempt_no=attempt.attempt_no,
+    )
+
+    return True
+
+
 async def recover(session: AsyncSession, now: int, manual: bool | None = None) -> None:
     query = (
         select(Tasks, TaskAttempts)
         .join(TaskAttempts, TaskAttempts.task_id == Tasks.id)
-        .where(Tasks.task_type.in_(GITHUB_KINDS), Tasks.status == "running")
+        .where(
+            Tasks.task_type.in_(GITHUB_KINDS),
+            Tasks.status == "running",
+            TaskAttempts.status == "running",
+        )
     )
     if manual is not None:
         query = query.where(MANUAL_README if manual else ~MANUAL_README)
@@ -223,10 +291,18 @@ async def run_one(
             row.request_revision += 1
             revision = row.request_revision
         task.status, task.started_at, task.updated_at = "running", now, now
+        previous_attempt = await session.scalar(
+            select(
+                func.max(TaskAttempts.attempt_no)
+            ).where(
+                TaskAttempts.task_id == task.id,
+            )
+        )
+
         attempt = TaskAttempts(
             id=str(new_id()),
             task_id=task.id,
-            attempt_no=1,
+            attempt_no=(previous_attempt or 0) + 1,
             budget_kind="none",
             started_at=now,
             status="running",
@@ -273,6 +349,29 @@ async def run_one(
         else:
             assert not isinstance(result, github.ReadmeFile)
             code = await save_metadata(session, current, result, end)
+
+            if code == "IDENTITY_MERGE_DEFERRED":
+                if _defer_identity_merge(
+                    session,
+                    current,
+                    execution,
+                    end,
+                ):
+                    return True
+
+                queue.finish(
+                    session,
+                    current,
+                    end,
+                    "failed",
+                    "等待项目身份归并超时，请稍后重试",
+                    execution,
+                    "IDENTITY_CONFLICT",
+                    max(0, end - now),
+                )
+
+                return True
+
         execution.committed_at = end
         message = (
             "部分资料获取失败"

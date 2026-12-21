@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from sqlalchemy import func, select
@@ -18,11 +19,24 @@ from github_weekly.infrastructure.database.models import (
     RepositoryNames,
     RepositoryReadmes,
     RepositoryRedirects,
+    TaskAttempts,
+    TaskEvents,
     Tasks,
+)
+from github_weekly.modules.ai_chat.session_service import (
+    SessionService,
 )
 from github_weekly.modules.repository.identity import (
     IdentityConflict,
+    IdentityMergeDeferred,
     confirm_identity,
+)
+from github_weekly.modules.repository.resolution import (
+    canonical_id,
+)
+from github_weekly.modules.task.enrichment import (
+    IDENTITY_MERGE_RETRY_SECONDS,
+    _defer_identity_merge,
 )
 from github_weekly.shared.time import new_id, utc_ms
 
@@ -903,3 +917,432 @@ async def test_merge_data_transaction_rollback(identity_case):
             RepositoryRedirects,
             source,
         ) is None
+
+
+async def test_old_repository_id_resolves_to_target(identity_case):
+    db, source, target, task, now = identity_case
+
+    async with db.transaction(immediate=True) as session:
+        await _confirm_merge(session, source, task, now)
+
+    async with db.transaction() as session:
+        assert await canonical_id(
+            session,
+            UUID(source),
+        ) == target
+
+        assert await canonical_id(
+            session,
+            UUID(target),
+        ) == target
+
+
+async def test_chat_creation_resolves_merged_repository(
+    identity_case,
+):
+    db, source, target, task, now = identity_case
+
+    async with db.transaction(immediate=True) as session:
+        await _confirm_merge(session, source, task, now)
+
+    service = SessionService(db)
+
+    created = await service.create(
+        UUID(source),
+        None,
+    )
+
+    assert str(created.repository_id) == target
+
+    async with db.transaction() as session:
+        persisted = await session.get(
+            ChatSessions,
+            str(created.id),
+        )
+
+        assert persisted is not None
+        assert persisted.repository_id == target
+
+
+async def test_chat_listing_resolves_merged_repository(
+    identity_case,
+):
+    db, source, target, task, now = identity_case
+
+    async with db.transaction(immediate=True) as session:
+        await _confirm_merge(session, source, task, now)
+
+    service = SessionService(db)
+
+    first = await service.create(UUID(source), None)
+    second = await service.create(UUID(target), None)
+
+    source_page = await service.list(UUID(source), 1)
+    target_page = await service.list(UUID(target), 1)
+
+    assert source_page.total == 2
+    assert target_page.total == 2
+
+    expected = {first.id, second.id}
+
+    assert {
+        item.id for item in source_page.items
+    } == expected
+
+    assert {
+        item.id for item in target_page.items
+    } == expected
+
+
+async def test_merge_deduplicates_automatic_introductions(
+    identity_case,
+):
+    db, source, target, task, now = identity_case
+
+    first = str(new_id())
+    second = str(new_id())
+
+    async with db.transaction(immediate=True) as session:
+        for job_id, repository_id, priority in (
+            (first, source, 10),
+            (second, target, 20),
+        ):
+            session.add(
+                Tasks(
+                    id=job_id,
+                    task_type="introduction_generate",
+                    trigger_type="post_collection",
+                    repository_id=repository_id,
+                    status="queued",
+                    priority=priority,
+                    idempotency_key=job_id,
+                    payload_json="{}",
+                    available_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+        await session.flush()
+
+        await _confirm_merge(session, source, task, now)
+
+    async with db.transaction() as session:
+        original = await session.get(Tasks, first)
+        retained = await session.get(Tasks, second)
+
+        assert original is not None
+        assert retained is not None
+
+        assert original.repository_id == target
+        assert retained.repository_id == target
+
+        assert original.status == "cancelled"
+        assert retained.status == "queued"
+
+        count = await session.scalar(
+            select(func.count())
+            .select_from(Tasks)
+            .where(
+                Tasks.repository_id == target,
+                Tasks.task_type == "introduction_generate",
+                Tasks.status == "queued",
+            )
+        )
+
+        assert count == 1
+
+        event_count = await session.scalar(
+            select(func.count())
+            .select_from(TaskEvents)
+            .where(TaskEvents.task_id == first)
+        )
+
+        assert event_count is not None
+        assert event_count >= 1
+
+
+async def test_merge_deferral_has_distinct_exception(
+    identity_case,
+):
+    db, source, target, task, now = identity_case
+
+    async with db.transaction(immediate=True) as session:
+        session.add(
+            RepositoryIntroductions(
+                repository_id=target,
+                generation_status="running",
+                request_revision=1,
+                content_version=0,
+                updated_at=now,
+            )
+        )
+
+        await session.flush()
+
+        with pytest.raises(IdentityMergeDeferred):
+            await _confirm_merge(
+                session,
+                source,
+                task,
+                now,
+            )
+
+        assert await session.get(
+            RepositoryRedirects,
+            source,
+        ) is None
+
+
+async def test_identity_defer_preserves_task_and_attempt(
+    identity_case,
+):
+    db, source, target, task_id, now = identity_case
+
+    attempt_id = str(new_id())
+
+    async with db.transaction(immediate=True) as session:
+        task = await session.get(Tasks, task_id)
+
+        assert task is not None
+
+        task.status = "running"
+        task.started_at = now
+
+        attempt = TaskAttempts(
+            id=attempt_id,
+            task_id=task_id,
+            attempt_no=1,
+            budget_kind="none",
+            started_at=now,
+            status="running",
+        )
+
+        session.add(attempt)
+        await session.flush()
+
+        deferred = _defer_identity_merge(
+            session,
+            task,
+            attempt,
+            now + 100,
+        )
+
+        assert deferred is True
+
+    async with db.transaction() as session:
+        saved_task = await session.get(
+            Tasks,
+            task_id,
+        )
+
+        saved_attempt = await session.get(
+            TaskAttempts,
+            attempt_id,
+        )
+
+        assert saved_task is not None
+        assert saved_attempt is not None
+
+        assert saved_task.status == "queued"
+        assert saved_task.started_at is None
+        assert saved_task.finished_at is None
+
+        assert saved_task.available_at == (
+            now
+            + 100
+            + IDENTITY_MERGE_RETRY_SECONDS[0] * 1000
+        )
+
+        assert saved_attempt.status == "interrupted"
+        assert saved_attempt.attempt_no == 1
+        assert saved_attempt.finished_at == now + 100
+
+        event = await session.scalar(
+            select(TaskEvents).where(
+                TaskEvents.task_id == task_id,
+                TaskEvents.event_type
+                == "identity_merge_deferred",
+            )
+        )
+
+        assert event is not None
+
+
+async def test_identity_defer_has_retry_limit(
+    identity_case,
+):
+    db, source, target, task_id, now = identity_case
+
+    async with db.transaction(immediate=True) as session:
+        task = await session.get(Tasks, task_id)
+
+        assert task is not None
+
+        task.status = "running"
+        task.started_at = now
+
+        attempt = TaskAttempts(
+            id=str(new_id()),
+            task_id=task_id,
+            attempt_no=len(
+                IDENTITY_MERGE_RETRY_SECONDS
+            ) + 1,
+            budget_kind="none",
+            started_at=now,
+            status="running",
+        )
+
+        session.add(attempt)
+        await session.flush()
+
+        deferred = _defer_identity_merge(
+            session,
+            task,
+            attempt,
+            now + 100,
+        )
+
+        assert deferred is False
+        assert task.status == "running"
+        assert attempt.status == "running"
+
+
+async def test_identity_merge_resumes_after_content_finishes(
+    identity_case,
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx
+
+    from github_weekly.modules.task import enrichment
+
+    db, source, target, task_id, now = identity_case
+
+    async with db.transaction(immediate=True) as session:
+        session.add(
+            RepositoryIntroductions(
+                repository_id=target,
+                generation_status="running",
+                request_revision=1,
+                content_version=0,
+                updated_at=now,
+            )
+        )
+
+    metadata = {
+        "id": 123456,
+        "full_name": "org/new",
+        "description": "Repository description",
+        "language": "Python",
+        "stargazers_count": 100,
+        "forks_count": 12,
+        "topics": ["python"],
+        "owner": {
+            "avatar_url": "https://example.com/avatar.png",
+        },
+        "license": {
+            "spdx_id": "MIT",
+        },
+        "homepage": None,
+        "default_branch": "main",
+        "created_at": "2025-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }
+
+    fetch_metadata = AsyncMock(return_value=metadata)
+
+    monkeypatch.setattr(
+        enrichment.github,
+        "fetch_metadata",
+        fetch_metadata,
+    )
+
+    monkeypatch.setattr(
+        enrichment.policy,
+        "paused",
+        AsyncMock(return_value=False),
+    )
+
+    settings = Mock()
+    settings.get_saved_github_token = AsyncMock(
+        return_value=None,
+    )
+
+    async with httpx.AsyncClient() as client:
+        assert await enrichment.run_one(
+            db,
+            settings,
+            client,
+            False,
+        )
+
+        async with db.transaction() as session:
+            original = await session.get(Tasks, task_id)
+
+            assert original is not None
+            assert original.status == "queued"
+            assert original.available_at > now
+
+            assert await session.get(
+                RepositoryRedirects,
+                source,
+            ) is None
+
+        # 模拟内容任务结束及延迟到期。
+        async with db.transaction(immediate=True) as session:
+            intro = await session.get(
+                RepositoryIntroductions,
+                target,
+            )
+
+            assert intro is not None
+            intro.generation_status = "succeeded"
+
+            pending = await session.get(Tasks, task_id)
+            assert pending is not None
+            pending.available_at = now
+
+        assert await enrichment.run_one(
+            db,
+            settings,
+            client,
+            False,
+        )
+
+    async with db.transaction() as session:
+        completed = await session.get(
+            Tasks,
+            task_id,
+        )
+
+        assert completed is not None
+        assert completed.status == "succeeded"
+        assert completed.repository_id == target
+
+        redirect = await session.get(
+            RepositoryRedirects,
+            source,
+        )
+
+        assert redirect is not None
+        assert redirect.target_repository_id == target
+
+        attempts = (
+            await session.scalars(
+                select(TaskAttempts)
+                .where(
+                    TaskAttempts.task_id == task_id,
+                )
+                .order_by(TaskAttempts.attempt_no)
+            )
+        ).all()
+
+        assert len(attempts) == 2
+        assert attempts[0].attempt_no == 1
+        assert attempts[0].status == "interrupted"
+        assert attempts[1].attempt_no == 2
+        assert attempts[1].status == "succeeded"
+
+    assert fetch_metadata.await_count == 2
