@@ -46,8 +46,10 @@ export async function fetchResponse(path: string, options: RequestOptions = {}):
     if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
     throw new ApiError(0, null, null, '网络连接失败');
   }
+  options.signal?.throwIfAborted();
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
+    options.signal?.throwIfAborted();
     throw new ApiError(response.status, payload, response.headers.get('X-Request-ID'));
   }
   return response;
@@ -71,5 +73,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 }
 
 export async function download(path: string, options: RequestOptions = {}): Promise<Blob> {
-  return (await fetchResponse(path, options)).blob();
+  const blob = await (await fetchResponse(path, options)).blob();
+  options.signal?.throwIfAborted();
+  return blob;
 }
