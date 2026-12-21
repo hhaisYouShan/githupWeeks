@@ -61,10 +61,43 @@ export default function App() {
   const [drawer, open] = useState(false);
   const project = location.pathname.startsWith('/project/');
   const main = useRef<HTMLElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
   useEffect(() => {
     open(false);
-    if (!location.hash) main.current?.scrollTo(0, 0);
-  }, [location.key]);
+    const element = main.current;
+    if (!element) return;
+    const key = location.pathname + location.search;
+    const list = weekly || location.pathname === '/search' || location.pathname === '/favorites';
+    const target = list ? scrollPositions.current.get(key) ?? 0 : 0;
+    let frame = 0;
+    let observer: ResizeObserver | undefined;
+    if (!location.hash) {
+      element.scrollTo(0, target);
+      if (target > element.scrollTop) {
+        const content = element.firstElementChild;
+        if (content) {
+          observer = new ResizeObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+              element.scrollTo(0, target);
+              if (element.scrollTop >= target) observer?.disconnect();
+            });
+          });
+          observer.observe(content);
+        }
+      }
+    }
+    const stop = () => observer?.disconnect();
+    element.addEventListener('wheel', stop, { passive: true });
+    element.addEventListener('touchstart', stop, { passive: true });
+    return () => {
+      if (list) scrollPositions.current.set(key, element.scrollTop);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      element.removeEventListener('wheel', stop);
+      element.removeEventListener('touchstart', stop);
+    };
+  }, [location.key, location.pathname, location.search, location.hash, weekly]);
   useEffect(() => {
     function close(e: KeyboardEvent) {
       if (e.key === 'Escape') open(false);
