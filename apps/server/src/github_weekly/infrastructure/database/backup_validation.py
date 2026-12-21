@@ -14,6 +14,66 @@ from .models import Base
 MAX_DATABASE_BYTES = 8 * 1024**3
 MAX_MANIFEST_BYTES = 64 * 1024
 
+# 与正式 Alembic 迁移中的不可变历史保护触发器保持一致。
+_PROTECTED_HISTORY_TABLES = (
+    "weekly_snapshots",
+    "weekly_snapshot_items",
+    "collection_raw_data",
+    "task_events",
+)
+
+EXPECTED_HISTORY_TRIGGERS = {
+    f"protect_{table}_{operation.lower()}": (
+        table,
+        (
+            f"CREATE TRIGGER protect_{table}_{operation.lower()} "
+            f"BEFORE {operation} ON {table} "
+            "BEGIN SELECT RAISE(ABORT, 'immutable history'); END"
+        ),
+    )
+    for table in _PROTECTED_HISTORY_TABLES
+    for operation in ("UPDATE", "DELETE")
+}
+
+
+def validate_history_triggers(
+    db: sqlite3.Connection,
+) -> None:
+    """严格校验正式 Schema 的历史数据保护触发器。
+
+    拒绝未知、缺失及被篡改的触发器。
+    不执行来自备份数据库的触发器 SQL。
+    """
+    rows = db.execute(
+        """
+        SELECT name, tbl_name, sql
+        FROM sqlite_schema
+        WHERE type = 'trigger'
+        """
+    ).fetchall()
+
+    actual = {
+        name: (table, sql)
+        for name, table, sql in rows
+    }
+
+    if actual.keys() != EXPECTED_HISTORY_TRIGGERS.keys():
+        raise ValueError(
+            "Unexpected or missing database triggers"
+        )
+
+    for name, expected in EXPECTED_HISTORY_TRIGGERS.items():
+        expected_table, expected_sql = expected
+        actual_table, actual_sql = actual[name]
+
+        if (
+            actual_table != expected_table
+            or actual_sql != expected_sql
+        ):
+            raise ValueError(
+                "Unexpected database trigger definition"
+            )
+
 
 def validate_archive(archive: Path, destination: Path, schema_version: str) -> None:
     """仅接受当前格式及当前 Schema；失败时删除不完整的候选库。"""
@@ -70,8 +130,7 @@ def validate_archive(archive: Path, destination: Path, schema_version: str) -> N
                 raise ValueError("Unexpected database tables")
             if {name for name, kind in objects if kind == "view"} != {"effective_snapshot_items"}:
                 raise ValueError("Unexpected database views")
-            if any(kind == "trigger" for _, kind in objects):
-                raise ValueError("Unexpected database triggers")
+            validate_history_triggers(db)
             for name, table in Base.metadata.tables.items():
                 columns = db.execute("SELECT name FROM pragma_table_xinfo(?)", (name,)).fetchall()
                 if {column[0] for column in columns} != set(table.columns.keys()):

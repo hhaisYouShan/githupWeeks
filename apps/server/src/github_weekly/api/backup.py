@@ -1,24 +1,38 @@
 """backup 模块接口契约，业务实现后替换明确的 501 占位。"""
 
+import asyncio
 import json
 import sqlite3
 import tempfile
 from contextlib import closing
 from hashlib import sha256
+from typing import Annotated
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from anyio import to_thread
 from starlette.responses import FileResponse
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from starlette.responses import Response
 from sqlalchemy import text
+
+from github_weekly.bootstrap.restore_service import restore_database
+from github_weekly.infrastructure.database.backup_validation import (
+    MAX_DATABASE_BYTES,
+    validate_archive,
+)
+from github_weekly.infrastructure.database.verification import SCHEMA_REVISION
 
 from .task import ready_database
 
 from .errors import APIError
-from .schemas import DatabaseInfo, Envelope, ErrorResponse
+from .schemas import (
+    DatabaseInfo,
+    Envelope,
+    ErrorResponse,
+    RestoreResult,
+)
 
 class ExportResponse(FileResponse):
     """响应中断时也释放临时目录。"""
@@ -148,3 +162,159 @@ async def export_backup(request: Request) -> FileResponse:
         if isinstance(exc, Exception):
             raise APIError(500, "STORAGE_FAILURE", "备份生成或完整性校验失败") from None
         raise
+
+
+MAX_ARCHIVE_BYTES = (
+    MAX_DATABASE_BYTES + 64 * 1024**2
+)
+
+
+async def _save_restore_upload(
+    file: UploadFile,
+    destination: Path,
+) -> None:
+    total = 0
+
+    with destination.open("xb") as target:
+        while chunk := await file.read(
+            1024 * 1024
+        ):
+            total += len(chunk)
+
+            if total > MAX_ARCHIVE_BYTES:
+                raise APIError(
+                    422,
+                    "VALIDATION_ERROR",
+                    "备份文件超过大小限制",
+                )
+
+            await to_thread.run_sync(
+                target.write,
+                chunk,
+            )
+
+    if total == 0:
+        raise APIError(
+            422,
+            "VALIDATION_ERROR",
+            "备份文件为空",
+        )
+
+
+async def _finish_restore(
+    request: Request,
+    candidate: Path,
+) -> RestoreResult:
+    """请求取消时仍等待恢复事务安全结束。"""
+
+    task = asyncio.create_task(
+        restore_database(
+            request.app,
+            candidate,
+        )
+    )
+
+    try:
+        return await asyncio.shield(task)
+
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+
+        if not task.cancelled():
+            task.exception()
+
+        raise
+
+
+@router.post(
+    "/backup/restore",
+    operation_id="restore_backup",
+    summary="上传备份并覆盖恢复数据库",
+    response_model=Envelope[RestoreResult],
+)
+async def restore_backup(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    confirm: Annotated[bool, Form()],
+) -> Envelope[RestoreResult]:
+
+    if not confirm:
+        raise APIError(
+            422,
+            "VALIDATION_ERROR",
+            "必须确认覆盖当前数据库",
+        )
+
+    state = request.app.state
+    gate = state.request_gate
+
+    if gate.restore_lock.locked():
+        raise APIError(
+            409,
+            "CONFLICT",
+            "已有数据库恢复正在执行",
+        )
+
+    async with gate.restore_lock:
+        database = ready_database(request)
+
+        source = Path(
+            str(database.engine.url.database)
+        ).resolve()
+
+        with tempfile.TemporaryDirectory(
+            prefix="ghw-restore-upload-",
+            dir=source.parent,
+        ) as temporary:
+            directory = Path(temporary)
+            archive = directory / "backup.zip"
+            candidate = directory / "candidate.sqlite3"
+
+            try:
+                await _save_restore_upload(
+                    file,
+                    archive,
+                )
+
+                await to_thread.run_sync(
+                    validate_archive,
+                    archive,
+                    candidate,
+                    SCHEMA_REVISION,
+                )
+
+            except APIError:
+                raise
+
+            except OSError:
+                raise APIError(
+                    500,
+                    "STORAGE_FAILURE",
+                    "备份文件读取或存储失败",
+                ) from None
+
+            except Exception:
+                raise APIError(
+                    422,
+                    "VALIDATION_ERROR",
+                    "备份格式、版本或完整性校验失败",
+                ) from None
+
+            finally:
+                await file.close()
+
+            result = await _finish_restore(
+                request,
+                candidate,
+            )
+
+            return Envelope(
+                data=result,
+                data_epoch=result.data_epoch,
+            )
