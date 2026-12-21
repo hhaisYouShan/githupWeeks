@@ -99,9 +99,13 @@ async def recover(session: AsyncSession, now: int) -> None:
         queue.finish(session, task, now, "interrupted", "介绍生成中断", attempt, "INTERRUPTED")
 
 
-async def run_one(db: Database, models: ModelService) -> bool:
+async def run_one(
+    db: Database, models: ModelService, stop: asyncio.Event | None = None
+) -> bool:
     now = utc_ms()
     async with db.transaction(immediate=True) as session:
+        if stop is not None and stop.is_set():
+            return False
         # 只等当前项目的资料，其他仓库仍可继续采集。未配置时保留队列，首次配置后自动接续。
         waiting = select(Tasks.repository_id).where(
             Tasks.task_type.in_(enrichment.GITHUB_KINDS), Tasks.status.in_(("queued", "running"))
@@ -117,7 +121,7 @@ async def run_one(db: Database, models: ModelService) -> bool:
             .order_by(Tasks.priority.desc(), Tasks.created_at, Tasks.id)
             .limit(1)
         )
-        if not task or await policy.paused(session):
+        if not task or await policy.paused(session) or (stop is not None and stop.is_set()):
             return False
         repo = await session.get(Repositories, task.repository_id)
         intro = await session.get(RepositoryIntroductions, task.repository_id)
@@ -135,6 +139,8 @@ async def run_one(db: Database, models: ModelService) -> bool:
         ):
             return False
         payload, desc_hash, readme_hash = await sources(session, repo)
+        if stop is not None and stop.is_set():
+            return False
         if not intro:
             intro = RepositoryIntroductions(repository_id=repo.id, request_revision=0)
             session.add(intro)
@@ -165,7 +171,11 @@ async def run_one(db: Database, models: ModelService) -> bool:
             {"role": "user", "content": payload + "\n\n请只写三句连贯的中文介绍，合计约100字。"},
         ]
         content = (await provider.generate(messages)).strip()
-        if not re.search(r"[\u4e00-\u9fff]", content) or "<think>" in content:
+        if (
+            not re.search(r"[\u4e00-\u9fff]", content)
+            or "<think>" in content
+            or len(content) > 150
+        ):
             code = "INVALID_INTRODUCTION"
     except (ProviderError, APIError) as exc:
         code = exc.code
@@ -186,6 +196,18 @@ async def run_one(db: Database, models: ModelService) -> bool:
             queue.finish(session, current, end, "cancelled", "已由新结果替代", execution)
             return True
         assert execution is not None
+        latest_repo = await session.get(Repositories, repo.id)
+        if not code:
+            if not latest_repo or latest_repo.identity_status == "merged":
+                code = "INVALID_INTRODUCTION"
+            else:
+                latest_payload, latest_desc_hash, latest_readme_hash = await sources(
+                    session, latest_repo
+                )
+                if (latest_payload, latest_desc_hash, latest_readme_hash) != (
+                    payload, desc_hash, readme_hash
+                ):
+                    code = "INVALID_INTRODUCTION"
         saved.generation_status = "failed" if code else "succeeded"
         saved.error_code, saved.updated_at = code, end
         if not code:
@@ -213,10 +235,13 @@ async def run_one(db: Database, models: ModelService) -> bool:
     return True
 
 
-async def worker(db: Database, models: ModelService, runtime: Runtime) -> None:
-    while runtime.ready:
+async def worker(
+    db: Database, models: ModelService, runtime: Runtime,
+    stop: asyncio.Event | None = None,
+) -> None:
+    while (runtime.ready if stop is None else not stop.is_set()):
         try:
-            if await run_one(db, models):
+            if runtime.ready and await run_one(db, models, stop):
                 continue
         except Exception as exc:
             logger.error(
@@ -227,4 +252,10 @@ async def worker(db: Database, models: ModelService, runtime: Runtime) -> None:
             )
             async with db.transaction(immediate=True) as session:
                 await recover(session, utc_ms())
-        await asyncio.sleep(1)
+        if stop is None:
+            await asyncio.sleep(1)
+        else:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+            except TimeoutError:
+                pass

@@ -89,3 +89,48 @@ async def test_stream_truncated_after_partial_output(monkeypatch, kind, body):
     with pytest.raises(ProviderError) as exc:
         await anext(stream)
     assert exc.value.code == "INCOMPLETE_RESPONSE"
+
+
+@pytest.mark.parametrize("kind", ["deepseek", "ollama"])
+@pytest.mark.parametrize("response", [[], None, {"error": "private upstream detail"}])
+async def test_generate_rejects_invalid_response(monkeypatch, kind, response):
+    provider = HTTPProvider(ProviderConfig(kind, "http://localhost", "test"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=response))
+    monkeypatch.setattr(provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+    with pytest.raises(ProviderError) as exc:
+        await provider.generate([{"role": "user", "content": "hello"}])
+    assert exc.value.code == "UPSTREAM_UNAVAILABLE"
+    assert "private upstream detail" not in str(exc.value)
+
+
+@pytest.mark.parametrize("kind,body", [("ollama", "[]"), ("deepseek", "data: []\n\n")])
+async def test_stream_rejects_non_object_response(monkeypatch, kind, body):
+    provider = HTTPProvider(ProviderConfig(kind, "http://localhost", "test"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+    monkeypatch.setattr(provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+    with pytest.raises(ProviderError) as exc:
+        await anext(provider.stream([{"role": "user", "content": "hello"}]))
+    assert exc.value.code == "UPSTREAM_UNAVAILABLE"
+
+
+@pytest.mark.parametrize(
+    "kind,body,success",
+    [
+        ("deepseek", 'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', True),
+        ("deepseek", 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', False),
+        ("ollama", '{"message":{"content":"OK"},"done":false}\n{"done":true,"done_reason":"stop"}\n', True),
+        ("ollama", '{"message":{"content":"OK"},"done":false}\n', False),
+    ],
+)
+async def test_stream_protocol_completion(monkeypatch, kind, body, success):
+    provider = HTTPProvider(ProviderConfig(kind, "http://localhost", "test"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+    monkeypatch.setattr(provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+    stream = provider.stream([{"role": "user", "content": "hello"}])
+    assert await anext(stream) == "OK"
+    if success:
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
+    else:
+        with pytest.raises(ProviderError):
+            await anext(stream)

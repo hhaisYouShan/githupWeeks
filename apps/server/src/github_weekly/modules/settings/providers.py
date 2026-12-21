@@ -89,7 +89,7 @@ class HTTPProvider:
                 response = await client.post(self._url(), json=self._payload(messages, False))
                 self._check(response)
                 data = response.json()
-                if not isinstance(data, dict):
+                if not isinstance(data, dict) or data.get("error"):
                     raise ValueError()
                 if self.config.provider == "ollama":
                     if data.get("done") is False or data.get("done_reason", "stop") != "stop":
@@ -105,10 +105,12 @@ class HTTPProvider:
                     result = choice["message"]["content"]
                 if not isinstance(result, str):
                     raise ValueError()
+                if not result.strip():
+                    raise ProviderError("INCOMPLETE_RESPONSE", "模型输出为空")
                 return result
         except (httpx.TimeoutException, TimeoutError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型响应异常") from None
 
     async def stream(self, messages: Sequence[ChatMessage]) -> AsyncIterator[str]:
@@ -121,12 +123,13 @@ class HTTPProvider:
                     "POST", self._url(), json=self._payload(messages, True)
                 ) as response:
                     self._check(response)
+                    finished = False
                     async for line in response.aiter_lines():
                         if not line:
                             continue
                         if self.config.provider == "ollama":
                             data = json.loads(line)
-                            if data.get("error"):
+                            if not isinstance(data, dict) or data.get("error"):
                                 raise ValueError()
                             content = data.get("message", {}).get("content", "")
                             if not isinstance(content, str):
@@ -140,9 +143,11 @@ class HTTPProvider:
                         elif line.startswith("data:"):
                             payload = line[5:].strip()
                             if payload == "[DONE]":
+                                if not finished:
+                                    raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
                                 return
                             data = json.loads(payload)
-                            if data.get("error"):
+                            if not isinstance(data, dict) or data.get("error"):
                                 raise ValueError()
                             choices = data.get("choices", [])
                             if choices:
@@ -151,6 +156,8 @@ class HTTPProvider:
                                     raise ValueError()
                                 if content:
                                     yield content
+                                if choices[0].get("finish_reason") == "stop":
+                                    finished = True
                                 if choices[0].get("finish_reason") not in (None, "stop"):
                                     raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
                     raise ProviderError("UPSTREAM_UNAVAILABLE", "模型流意外中断")

@@ -3,8 +3,10 @@
 import asyncio
 import json
 import math
+from collections.abc import Coroutine
+from functools import wraps
 from time import monotonic, time
-from typing import cast
+from typing import Any, TypeVar, cast
 from uuid import UUID, uuid4
 
 import structlog
@@ -35,12 +37,49 @@ from github_weekly.infrastructure.security.secrets import SecretStore
 from .providers import AIProvider, ProviderConfig, ProviderError, create_provider
 
 logger = structlog.get_logger(__name__)
+T = TypeVar("T")
+
+
+async def _finish_mutation(operation: Coroutine[Any, Any, T]) -> T:
+    """Finish DB/Keyring mutation before propagating caller cancellation."""
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()
+        raise
+
+
+def _managed(method):
+    """Serialize public operations and reject access to retired instances."""
+    @wraps(method)
+    async def call(self, *args, **kwargs):
+        async with self._operation_lock:
+            if self._retired:
+                raise APIError(503, "MAINTENANCE_MODE", "AI 服务正在停止")
+            return await _finish_mutation(method(self, *args, **kwargs))
+    return call
 
 
 class ModelService:
     def __init__(self, database: Database, secrets: SecretStore) -> None:
         self.database = database
         self.secrets = secrets
+        self._operation_lock = asyncio.Lock()
+        self._retired = False
+
+    async def retire(self) -> None:
+        self._retired = True
+        async with self._operation_lock:
+            pass
 
     async def _key(self, reference: str | None) -> str | None:
         if reference is None:
@@ -98,6 +137,7 @@ class ModelService:
             }
         )
 
+    @_managed
     async def list_models(self) -> list[ModelConfig]:
         async with self.database.transaction() as session:
             rows = (
@@ -107,10 +147,12 @@ class ModelService:
             ).all()
             return [await self._view(session, row) for row in rows]
 
+    @_managed
     async def get_model(self, model_id: UUID) -> ModelConfig:
         async with self.database.transaction() as session:
             return await self._view(session, await self._find(session, model_id))
 
+    @_managed
     async def get_selection(self) -> ModelSelection:
         async with self.database.transaction() as session:
             return await self._selection(session)
@@ -122,6 +164,7 @@ class ModelService:
         model = await session.get(AiModelConfigs, str(model_id)) if model_id else None
         return model if model and model.enabled else None
 
+    @_managed
     async def provider_for(self, model: AiModelConfigs, *, chat: bool = False) -> AIProvider:
         key = await self._key(model.secret_ref)
         if model.secret_ref and not key:
@@ -140,6 +183,7 @@ class ModelService:
             )
         )
 
+    @_managed
     async def test_model(self, body: ModelTest) -> ConnectionResult:
         draft = body.draft
         self._validate_draft(draft)
@@ -163,6 +207,8 @@ class ModelService:
                 ).rstrip("/"):
                     raise APIError(422, "VALIDATION_ERROR", "修改服务地址或类型时须重新指定密钥")
                 key = await self._key(row.secret_ref)
+                if row.secret_ref and not key:
+                    raise APIError(409, "CREDENTIAL_REQUIRED", "请重新配置模型凭证")
         start = monotonic()
         error = None
         message = "连接成功"
@@ -173,11 +219,14 @@ class ModelService:
                     base_url=str(draft.base_url),
                     model_name=draft.model_name,
                     api_key=key,
-                    timeout=float(str(draft.parameters.get("timeout", 30))),
+                    timeout=float(str(draft.parameters.get("timeout", 60))),
                     parameters={
-                        k: v
-                        for k, v in draft.parameters.items()
-                        if isinstance(v, (int, float)) and not isinstance(v, bool)
+                        "temperature": 0.2,
+                        **{
+                            k: v
+                            for k, v in draft.parameters.items()
+                            if isinstance(v, (int, float)) and not isinstance(v, bool)
+                        },
                     },
                 )
             )
@@ -286,11 +335,16 @@ class ModelService:
                 row.updated_at = int(time() * 1000)
         return body.model_copy(update={"revision": revision})
 
+    @_managed
     async def update_selection(self, body: ModelSelection) -> ModelSelection:
         async with self.database.transaction(immediate=True) as session:
             return await self._save_selection(session, body)
 
+    @_managed
     async def create_model(self, draft: ModelDraft) -> ModelConfig:
+        return await _finish_mutation(self._create_model(draft))
+
+    async def _create_model(self, draft: ModelDraft) -> ModelConfig:
         self._validate_draft(draft)
         model_id = uuid4()
         reference = uuid4() if draft.key_action == "replace" else None
@@ -330,7 +384,11 @@ class ModelService:
                 await self._cleanup_key(reference)
             raise
 
+    @_managed
     async def update_model(self, model_id: UUID, body: ModelUpdate) -> ModelConfig:
+        return await _finish_mutation(self._update_model(model_id, body))
+
+    async def _update_model(self, model_id: UUID, body: ModelUpdate) -> ModelConfig:
         draft = body.draft
         self._validate_draft(draft)
         new_ref = uuid4() if draft.key_action == "replace" else None
@@ -383,7 +441,11 @@ class ModelService:
             await self._cleanup_key(UUID(old_ref))
         return result
 
+    @_managed
     async def delete_model(self, model_id: UUID, body: ModelDelete) -> Deleted:
+        return await _finish_mutation(self._delete_model(model_id, body))
+
+    async def _delete_model(self, model_id: UUID, body: ModelDelete) -> Deleted:
         async with self.database.transaction(immediate=True) as session:
             row = await self._find(session, model_id)
             if row.revision != body.revision:
