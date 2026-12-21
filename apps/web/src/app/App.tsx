@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { usePreferences } from '../stores/preferences';
 import { Button, State, SearchBox } from '../shared/WeeklyUI';
 import { acceptDataEpoch } from '../services/http';
+import { collectionService } from '../services/collection';
 import { systemService } from '../services/system';
 import RepositoryList from '../features/weekly/RepositoryList';
 import ArchiveList from '../features/archive/ArchiveList';
@@ -49,6 +50,24 @@ export default function App() {
     }
     return () => { active = false; };
   }, [available, nextEpoch, acceptedEpoch, client]);
+  const work = useQuery({
+    queryKey: ['collection','overview'],
+    queryFn: ({signal}) => collectionService.overview(signal),
+    enabled: businessReady,
+    refetchInterval: businessReady ? 5000 : false,
+  });
+  const previousWork = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!businessReady) { previousWork.current = undefined; return; }
+    if (!work.isSuccess) return;
+    const counts = work.data.introductions;
+    const signature = JSON.stringify(counts);
+    if (previousWork.current !== undefined && previousWork.current !== signature) {
+      void client.invalidateQueries({queryKey:['repositories']});
+      void client.invalidateQueries({queryKey:['project']});
+    }
+    previousWork.current = signature;
+  }, [businessReady, work.data, work.isSuccess, client]);
   const weekly = location.pathname === '/' || location.pathname.startsWith('/weekly/');
   const links = [
     ['/', '每周榜单', 'board'],

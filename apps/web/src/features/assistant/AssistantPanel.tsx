@@ -58,6 +58,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   const runningId=active?.status==='running'||active?.status==='queued' ? active.id : restored!==active?.id ? restored : null;
   const live=active?.id===runningId ? active : null;
   const finished=active&&!runningId ? active : null;
+  const awaitingSaved=finished?.status==='succeeded' && !messages.data?.pages.some(p=>p.items.some(m=>m.active_generation_id===finished.id&&m.status==='succeeded'));
 
   useEffect(()=>{
     if((session.data&&!matches)||(session.error instanceof ApiError&&session.error.status===404))onDeleted();
@@ -100,11 +101,11 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   },[runningId,streamError,onDeleted]);
 
   const action=useMutation({mutationFn:async(op:{kind:'send';content:string;key:string}|{kind:'regenerate';messageId:string;key:string}|{kind:'stop';generationId:string}|{kind:'model';modelId:string})=>{
-    if(op.kind==='model'){client.setQueryData(['session',id],await chatService.model(id,op.modelId));return null;}
+    if(op.kind==='model'){await chatService.model(id,op.modelId);return null;}
     if(op.kind==='stop')return chatService.stop(op.generationId);
     if(op.kind==='send')return chatService.send(id,op.content,op.key);
     return chatService.regenerate(id,op.messageId,op.key);
-  },onMutate:()=>captureDataEpoch(),onSettled:()=>{actionLock.current=false;},onSuccess:(value,op,valid)=>{if(!valid?.())return;if(value)setActive(value);if(op.kind==='send')setDraft('');}});
+  },onMutate:()=>captureDataEpoch(),onSettled:()=>{actionLock.current=false;},onSuccess:(value,op,valid)=>{if(!valid?.())return;if(op.kind==='model')void client.invalidateQueries({queryKey:['session',id]});if(value)setActive(value);if(op.kind==='send')setDraft('');}});
   function submit(op:NonNullable<typeof action.variables>){if(actionLock.current||action.isPending)return;actionLock.current=true;action.mutate(op);}
   const items=matches ? (messages.data?.pages.flatMap(p=>p.items)??[]).sort((a,b)=>a.sequence_no-b.sequence_no) : [];
   const last=items.at(-1);
@@ -153,6 +154,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
     {runningId && streamError && <p role="status">连接中断，正在恢复回答…</p>}
     {finished?.generation_type==='regenerate' && finished.status!=='succeeded' && last?.content && <p role="status">{statusText[finished.status]}，已保留原回答</p>}
     {(action.isError||errorCode) && <p role="alert">{(errorCode && errors[errorCode]) || action.error?.message || '生成失败，请重试'}</p>}
+    {awaitingSaved && finished && <article aria-label="正在同步回答"><p role="status">正在同步已生成的回答…</p><Answer content={finished.partial_content}/><Button onClick={()=>void messages.refetch()}>重新同步</Button></article>}
     {finished?.error_code==='SAVE_FAILED' && finished.partial_content!==last?.content && <Answer content={finished.partial_content}/>}
     {!draft && !items.length && canSend && <div className="gw-toolbar">
       {['这个项目能做什么？','如何安装和使用？'].map(q=><Button key={q} onClick={()=>send(q)}>{q}</Button>)}
