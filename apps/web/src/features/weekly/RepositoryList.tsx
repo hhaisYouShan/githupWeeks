@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '../../shared/Icon';
 import { LivePreview } from './LivePreview';
 import { beijingTime, periodStatus } from './board';
@@ -7,7 +7,7 @@ import ProjectIntroduction from '../project/ProjectIntroduction';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { Button, State, Pagination, RepositoryAvatar } from '../../shared/WeeklyUI';
-import { weeklyService, type WeeklyFilters } from '../../services/weekly';
+import { weeklyService, type WeeklyFilters, type SearchFilters, type FavoriteFilters } from '../../services/weekly';
 import type { Repository, Weekly, Match } from '../../services/contracts';
 
 const appearances = [
@@ -34,8 +34,15 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
   const client = useQueryClient();
   const appearance = appearances.find(([v]) => v === params.get('appearance'))?.[0] ?? 'all';
   const sort = sorts.find(([v]) => v === params.get('sort'))?.[0] ?? 'rank';
+  const searchSort = (['relevance','last_seen','appearance_count','stars_total','stars_period','rank'] as const).find(v => v === params.get('sort')) ?? 'relevance';
+  const favoriteSort = params.get('sort') === 'stars_total' ? 'stars_total' : 'favorited_at';
+  const direction = params.get('direction') === 'asc' ? 'asc' : 'desc';
+  const [draft, setDraft] = useState(q);
+  useEffect(() => setDraft(q), [q]);
   const language = params.get('language') ?? '';
   const filters: WeeklyFilters = { appearance, sort, language: language || undefined };
+  const searchFilters: SearchFilters = { language: language || undefined, sort: searchSort, direction };
+  const favoriteFilters: FavoriteFilters = { q: q || undefined, language: language || undefined, sort: favoriteSort };
   function change(key: string, value: string) {
     setParams((old) => {
       const next = new URLSearchParams(old);
@@ -46,21 +53,21 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
     });
   }
   const result = useQuery({
-    queryKey: ['repositories', mode, date, q, page, appearance, sort, language],
+    queryKey: ['repositories', mode, date, q, page, appearance, sort, language, searchSort, favoriteSort, direction],
     enabled: mode !== 'search' || q.length > 0,
     queryFn: async ({
       signal,
-    }): Promise<{ items: Repository[]; total: number; page: number; weekly: Weekly | null; matches?: Record<string, Match[]> }> => {
+    }): Promise<{ items: Repository[]; total: number; page: number; weekly: Weekly | null; total_pages?: number; page_size?: number; matches?: Record<string, Match[]> }> => {
       if (mode === 'weekly') {
         const x = await weeklyService.weekly(date, signal, filters);
         return { items: x.items, total: x.items.length, page: 1, weekly: x };
       }
       if (mode === 'search') {
-        const x = await weeklyService.search(q, page, signal);
+        const x = await weeklyService.search(q, page, signal, searchFilters);
         return { ...x, items: x.items.map((i) => i.repository), weekly: null,
           matches: Object.fromEntries(x.items.map((i) => [i.repository.id, i.matches])) };
       }
-      return { ...(await weeklyService.favorites(page, signal)), weekly: null };
+      return { ...(await weeklyService.favorites(page, signal, favoriteFilters)), weekly: null };
     },
     refetchInterval: ({ state: { data } }) =>
       data?.items.some((r) => r.introduction.active_task_id) ? 3000 : false,
@@ -75,11 +82,12 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
     onSettled: () => client.invalidateQueries({ queryKey: ['repositories'] }),
   });
   useEffect(() => {
-    if (mode !== 'favorites' || !result.isSuccess || result.isFetching || mutation.isPending) return;
-    if (page <= 1 || result.data.items.length > 0) return;
+    if (mode === 'weekly' || !result.isSuccess || result.isFetching || mutation.isPending) return;
+    const target = Math.max(1, Math.min(result.data.page, result.data.total_pages ?? result.data.page));
+    if (page === target) return;
     setParams((old) => {
       const next = new URLSearchParams(old);
-      next.set('page', String(page - 1));
+      next.set('page', String(target));
       return next;
     }, { replace: true });
   }, [mode, page, result.isSuccess, result.isFetching, result.data, mutation.isPending, setParams]);
@@ -87,7 +95,7 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
   const dates = archive.data?.periods.map((p) => p.period_start_date) ?? [];
   const displayed = w?.display_period?.period_start_date ?? date ?? '';
   function week(d: string) {
-    navigate('/weekly/' + encodeURIComponent(d));
+    navigate('/weekly/' + encodeURIComponent(d) + location.search);
   }
   return (
     <>
@@ -158,6 +166,23 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
         </>
       ) : (
         <h1>{mode === 'search' ? '全局搜索' : '我的收藏'}</h1>
+      )}
+      {mode !== 'weekly' && (
+        <div className="gw-filters">
+          <form onSubmit={e => { e.preventDefault(); change('q', draft.trim()); }}>
+            <input aria-label={mode === 'favorites' ? '搜索收藏' : '搜索关键词'} value={draft} onChange={e => setDraft(e.target.value)} />
+            <Button type="submit">搜索</Button>
+          </form>
+          <form key={language} onSubmit={e => { e.preventDefault(); change('language', String(new FormData(e.currentTarget).get('language') ?? '').trim()); }}>
+            <input name="language" aria-label="筛选语言" placeholder="全部语言（unknown 为未知）" defaultValue={language} />
+            <Button type="submit">筛选</Button>
+          </form>
+          <select aria-label="排序" value={mode === 'search' ? searchSort : favoriteSort} onChange={e => change('sort', e.target.value)}>
+            { (mode === 'search' ? [['relevance','相关性'],['last_seen','最近上榜'],['appearance_count','上榜次数'],['stars_total','总 Stars'],['stars_period','本周 Stars'],['rank','排名']] : [['favorited_at','收藏时间'],['stars_total','总 Stars']]).map(([v,label]) => <option key={v} value={v}>{label}</option>) }
+          </select>
+          {mode === 'search' && <select aria-label="排序方向" value={direction} onChange={e => change('direction', e.target.value)}><option value="desc">降序</option><option value="asc">升序</option></select>}
+          <Button onClick={() => setParams(mode === 'search' && q ? { q } : {})}>重置筛选</Button>
+        </div>
       )}
       {mode !== 'weekly' && (
         <p className="caption">
@@ -284,6 +309,7 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
             <Pagination
               page={result.data.page}
               total={result.data.total}
+              size={result.data.page_size}
               onChange={(p) =>
                 setParams((old) => {
                   const next = new URLSearchParams(old);
