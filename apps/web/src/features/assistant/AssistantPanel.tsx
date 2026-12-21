@@ -127,7 +127,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   return <>
     {session.isError&&<State kind="error" title={session.error.message} retry={()=>void session.refetch()}/>}
     {models.isError&&<State kind="error" title={models.error.message} retry={()=>void models.refetch()}/>}
-    <div className="gw-toolbar">
+    <div className="gw-toolbar gw-assistant-model-row">
       <label>模型 <select aria-label="模型" value={modelReady?selected:''} disabled={!!runningId||action.isPending||!models.isSuccess||!session.isSuccess} onChange={e=>submit({kind:'model',modelId:e.target.value})}>
         <option value="" disabled>请选择可用模型</option>
         {available.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
@@ -161,7 +161,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
     </div>}
     <textarea aria-label="输入问题" placeholder="针对这个项目提问，Enter 发送，Shift + Enter 换行" value={draft} disabled={action.isPending} onChange={e=>setDraft(e.target.value)}
       onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft.trim());}}}/>
-    <div className="gw-toolbar">
+    <div className="gw-toolbar gw-assistant-actions">
       <Button className="gw-send" disabled={!canSend||!draft.trim()} onClick={()=>send(draft.trim())}>发送</Button>
       {runningId && <Button disabled={action.isPending} onClick={()=>submit({kind:'stop',generationId:runningId})}>停止生成</Button>}
       {last?.role==='assistant' && !runningId && <Button disabled={!canSend} onClick={()=>submit({kind:'regenerate',messageId:last.id,key:retry?.kind==='regenerate'&&retry.messageId===last.id?retry.key:crypto.randomUUID()})}>重新生成</Button>}
@@ -195,15 +195,53 @@ export default function AssistantPanel(props:PanelProps){
   }});
   const remove=useMutation({mutationFn:chatService.delete,onMutate:()=>captureDataEpoch(),onSuccess:(_data,_vars,valid)=>{if(valid?.())onDeleted();}});
   return <section id="assistant" aria-label="AI 助手" className="gw-chat">
-    <div className="gw-toolbar">
-      <h2>AI 助手</h2>
-      {list.length>0 && <select aria-label="历史会话" disabled={create.isPending} value={id} onChange={e=>select(e.target.value)}>
-        {id&&!list.some(s=>s.id===id)&&<option value={id}>当前会话</option>}
-        {list.map(s=><option key={s.id} value={s.id}>{s.title}{s.active_generation_id?' · 生成中':''}</option>)}
-      </select>}
-      {gate.allowed&&<Button disabled={create.isPending} onClick={()=>create.mutate()}>新建会话</Button>}
-      {id&&<Button disabled={remove.isPending||create.isPending} onClick={()=>setDeleting(id)}>删除会话</Button>}
-    </div>
+    <header className="gw-assistant-header">
+      <div className="gw-assistant-title-row">
+        <h2>AI 助手</h2>
+
+        {gate.allowed && (
+          <Button
+            disabled={create.isPending}
+            onClick={() => create.mutate()}
+          >
+            {create.isPending ? '创建中…' : '新建会话'}
+          </Button>
+        )}
+      </div>
+
+      {(list.length > 0 || id) && (
+        <div className="gw-assistant-session-row">
+          {list.length > 0 && (
+            <select
+              aria-label="历史会话"
+              disabled={create.isPending}
+              value={id}
+              onChange={event => select(event.target.value)}
+            >
+              {id && !list.some(item => item.id === id) && (
+                <option value={id}>当前会话</option>
+              )}
+
+              {list.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                  {item.active_generation_id ? ' · 生成中' : ''}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {id && (
+            <Button
+              disabled={remove.isPending || create.isPending}
+              onClick={() => setDeleting(id)}
+            >
+              {remove.isPending ? '删除中…' : '删除会话'}
+            </Button>
+          )}
+        </div>
+      )}
+    </header>
     <small>{readme.usable_for_chat ? <>基于项目资料和 README v{readme.content_version}{readme.fetch_status!=='succeeded'&&'（旧缓存）'}</> : '暂无可用 README，仅基于项目资料回答'} · 不读取源码</small>
     {!gate.allowed && <p>{gate.message??'暂不可使用 AI 助手'} {gate.reason_code==='MODEL_NOT_CONFIGURED' && <Link to="/settings?tab=models">配置 AI 模型</Link>}</p>}
     {sessions.isPending?<State kind="loading" title="加载会话"/>:sessions.isError?<State kind="error" title={sessions.error.message} retry={()=>void sessions.refetch()}/>:

@@ -13,10 +13,12 @@ import TaskPage from '../features/collection/TaskPage';
 import SettingsPage from '../features/settings/SettingsPage';
 import ProjectPage from '../features/project/ProjectPage';
 import { Icon } from '../shared/Icon';
+import { useGeneralTheme } from '../features/settings/useGeneralTheme';
 import './app.css';
+import './stage3.css';
 
 export default function App() {
-  const { theme, sidebar, toggleSidebar, setTheme } = usePreferences();
+  const { theme, sidebar, toggleSidebar } = usePreferences();
   const navigate = useNavigate(),
     location = useLocation(),
     [params] = useSearchParams();
@@ -32,6 +34,7 @@ export default function App() {
   const state = status.data?.data;
   const available = status.isSuccess && !!state?.ready && !state.maintenance_mode;
   const businessReady = available && acceptedEpoch === nextEpoch;
+  const generalTheme = useGeneralTheme(businessReady);
   useEffect(() => {
     let active = true;
     const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== 'system-status' };
@@ -152,10 +155,33 @@ export default function App() {
         </a>
         <Button
           aria-label="切换主题"
-          onClick={() => setTheme(theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light')}
+          disabled={
+            !businessReady ||
+            !generalTheme.query.isSuccess ||
+            generalTheme.saving
+          }
+          onClick={() => {
+            const current =
+              generalTheme.query.data?.theme ?? theme;
+
+            const next =
+              current === 'light'
+                ? 'dark'
+                : current === 'dark'
+                  ? 'system'
+                  : 'light';
+
+            generalTheme.changeTheme(next);
+          }}
         >
           <Icon name="theme" />
         </Button>
+        {businessReady &&
+          generalTheme.save.isError && (
+            <span role="alert">
+              主题保存失败，请重试
+            </span>
+          )}
         <Button aria-label="系统设置入口" onClick={() => navigate('/settings')}>
           <Icon name="settings" />
         </Button>

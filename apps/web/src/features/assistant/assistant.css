@@ -10,3 +10,176 @@
 .gw-chat-log table { display: block; overflow-x: auto; }
 .gw-chat-log .gw-question, .gw-chat-log [aria-live] p { white-space: pre-wrap; }
 .gw-chat-log .gw-question { margin-left: auto; width: fit-content; padding: 8px 14px; border-radius: 10px; background: var(--hero); }
+
+/* AI 助手标题、会话选择与操作区域 */
+
+.gw-demo .gw-chat {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  container-type: inline-size;
+}
+
+.gw-demo .gw-chat .gw-assistant-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  position: static;
+  background: transparent;
+  border: 0;
+}
+
+.gw-demo .gw-chat .gw-assistant-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.gw-demo .gw-chat .gw-assistant-title-row h2 {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+
+.gw-demo .gw-chat .gw-assistant-title-row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 34px;
+}
+
+.gw-demo .gw-chat .gw-assistant-session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.gw-demo .gw-chat .gw-assistant-session-row select {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-height: 36px;
+  text-overflow: ellipsis;
+}
+
+.gw-demo .gw-chat .gw-assistant-session-row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.gw-demo .gw-chat .gw-assistant-model-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 12px 0;
+}
+
+.gw-demo .gw-chat .gw-assistant-model-row label {
+  display: flex;
+  flex: 1 1 180px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.gw-demo .gw-chat .gw-assistant-model-row select {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+
+.gw-demo .gw-chat textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 100px;
+  box-sizing: border-box;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.gw-demo .gw-chat .gw-assistant-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.gw-demo .gw-chat .gw-assistant-actions button {
+  flex: 0 0 auto;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.gw-demo .gw-chat .gw-assistant-actions .gw-send {
+  min-width: 76px;
+}
+
+.gw-demo .gw-chat :is(p, li, small) {
+  overflow-wrap: anywhere;
+}
+
+.gw-demo .gw-chat pre {
+  max-width: 100%;
+  overflow-x: auto;
+  box-sizing: border-box;
+}
+
+.gw-demo .gw-chat :is(button, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@container (max-width: 260px) {
+  .gw-demo .gw-chat .gw-assistant-session-row {
+    flex-wrap: wrap;
+  }
+
+  .gw-demo .gw-chat .gw-assistant-session-row select {
+    width: 100%;
+    flex-basis: 100%;
+  }
+
+  .gw-demo .gw-chat .gw-assistant-session-row button {
+    margin-left: auto;
+  }
+
+  .gw-demo .gw-chat .gw-assistant-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .gw-demo .gw-chat {
+    padding: 14px;
+  }
+
+  .gw-demo .gw-chat .gw-assistant-title-row h2 {
+    font-size: 17px;
+  }
+}

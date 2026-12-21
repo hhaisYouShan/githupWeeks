@@ -55,7 +55,76 @@ export default function ModelSettingsPage(){
  const alternatives=models.data.filter(m=>m.enabled&&m.id!==deleting?.id);
  const referenced=!!deleting&&(selection.data?.default_chat_model_id===deleting.id||selection.data?.introduction_model_id===deleting.id);
  return <><p>配置并保存可用的介绍生成模型后，系统将按后端调度规则处理中文介绍任务。所选模型会收到仓库名称、描述、语言、标签、许可证和 README 摘录。使用云端模型可能产生费用。</p>
- <Button disabled={editing!==null} onClick={()=>setEditing('new')}>添加模型</Button>{models.data.map(m=><article key={m.id}><strong>{m.name}</strong> · {m.provider} · {m.enabled?'启用':'禁用'} · {connectionLabels[m.connection_status]??'未知连接状态'}<Button disabled={editing!==null||m.in_use} onClick={()=>setEditing(m.id)}>编辑</Button><Button disabled={m.in_use||!selection.isSuccess||remove.isPending} onClick={()=>{setDeleting(m);setReplacement('');}}>删除</Button></article>)}
+ <Button disabled={editing!==null} onClick={()=>setEditing('new')}>添加模型</Button><div className="gw-model-list">
+  {models.data.map(m => (
+    <article
+      className="gw-model-item"
+      key={m.id}
+    >
+      <div className="gw-model-info">
+        <div className="gw-model-heading">
+          <strong>{m.name}</strong>
+
+          <span
+            className="gw-model-badge"
+            data-enabled={m.enabled}
+          >
+            {m.enabled ? '已启用' : '已禁用'}
+          </span>
+
+          {m.in_use && (
+            <span className="gw-model-badge">
+              使用中
+            </span>
+          )}
+        </div>
+
+        <div className="gw-model-description">
+          <span>
+            {m.provider === 'ollama'
+              ? 'Ollama'
+              : m.provider === 'deepseek'
+                ? 'DeepSeek'
+                : m.provider}
+          </span>
+
+          <span>{m.model_name}</span>
+
+          <span
+            className="gw-model-connection"
+            data-status={m.connection_status}
+          >
+            {connectionLabels[m.connection_status]
+              ?? '未知连接状态'}
+          </span>
+        </div>
+      </div>
+
+      <div className="gw-model-actions">
+        <Button
+          disabled={editing !== null || m.in_use}
+          onClick={() => setEditing(m.id)}
+        >
+          编辑
+        </Button>
+
+        <Button
+          disabled={
+            m.in_use ||
+            !selection.isSuccess ||
+            remove.isPending
+          }
+          onClick={() => {
+            setDeleting(m);
+            setReplacement('');
+          }}
+        >
+          删除
+        </Button>
+      </div>
+    </article>
+  ))}
+</div>
  {editing==='new'?<ModelForm key="new" onClose={()=>setEditing(null)}/>:editing&&(detail.isPending?<State kind="loading" title="加载模型详情"/>:detail.isError?<State kind="error" title={detail.error.message} retry={()=>void detail.refetch()}/>:<ModelForm key={detail.data.id} model={detail.data} onClose={()=>setEditing(null)}/>)}
  {selection.isSuccess?<SelectionForm key={selection.data.revision} saved={selection.data} models={models.data}/>:selection.isError?<State kind="error" title={selection.error.message} retry={()=>void selection.refetch()}/>:<State kind="loading" title="加载默认模型"/>}
  {deleting&&<Confirm title="删除模型" busy={remove.isPending} onCancel={()=>setDeleting(null)} onConfirm={()=>{if(!referenced||!alternatives.length||replacement)remove.mutate(deleting);}}>删除 {deleting.name}，历史消息保留。{referenced&&alternatives.length>0&&<Field label="替代模型（必选）"><select value={replacement} onChange={e=>setReplacement(e.target.value)}><option value="">请选择</option>{alternatives.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>}{remove.isError&&<p role="alert">{remove.error.message}</p>}</Confirm>}</>;

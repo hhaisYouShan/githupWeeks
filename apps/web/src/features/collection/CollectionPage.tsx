@@ -61,7 +61,11 @@ function IntroductionWaitingStatus({
   );
 
   return (
-    <div role="status" aria-live="polite">
+    <div
+      className="gw-introduction-waiting"
+      role="status"
+      aria-live="polite"
+    >
       {visibleReasons.map(reason => (
         <p key={reason}>
           {introductionWaitingLabels[reason]}
@@ -146,8 +150,8 @@ export default function CollectionPage() {
         <State kind="error" title={overview.error.message} retry={() => void overview.refetch()} />
       ) : (
         data && (
-          <section className="monitor">
-            <div className="summary">
+          <section className="monitor gw-collection-monitor">
+            <div className="summary gw-collection-summary">
               <div>
                 <small>当前周期</small>
                 <strong>{data.current_period?.period_start_date ?? '—'}</strong>
@@ -182,7 +186,7 @@ export default function CollectionPage() {
                 <small>{data.manual_collection.message}</small>
               </div>
             </div>
-            <div className="jobs">
+            <div className="jobs gw-collection-jobs">
               <section>
                 <Progress title="项目资料" counts={data.metadata} />
                 <Button
