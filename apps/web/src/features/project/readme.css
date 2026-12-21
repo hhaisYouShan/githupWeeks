@@ -2,3 +2,28 @@
 .gw-readme img { max-width: 100%; height: auto; }
 .gw-readme table { display: block; overflow-x: auto; }
 .gw-readme pre, .gw-readme table { overflow-wrap: normal; }
+
+.gw-detail .gw-project-head { margin: 24px 0 12px; align-items: center; }
+.gw-detail .gw-project-head h1 { overflow-wrap: anywhere; }
+.gw-detail .gw-detail-owner { margin: 0; color: var(--muted); }
+.gw-detail .gw-detail-github { background: var(--fg); color: var(--surface); border-radius: 9px; padding: 10px 16px; text-decoration: none; }
+.gw-detail > section[aria-label="项目介绍"] { margin: 12px 0; }
+.gw-detail-metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 16px 0 24px; color: var(--muted); font-size: 14px; }
+.gw-detail-growth { color: var(--green); font-weight: 600; }
+.gw-detail .gw-detail-reading { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px; align-items: start; border-top: 0; }
+.gw-detail-reading .supplement { grid-column: 2; grid-row: 1; min-width: 0; }
+.gw-detail-content { grid-column: 1; grid-row: 1; min-width: 0; }
+.gw-detail-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.gw-detail-tabs button { appearance: none; background: transparent; color: var(--muted); border: 0; border-radius: 0; border-bottom: 2px solid transparent; padding: 12px 2px; cursor: pointer; font: inherit; }
+.gw-detail-tabs button[aria-pressed="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.gw-detail-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gw-detail-content section[aria-label="README"] > .gw-toolbar { justify-content: flex-end; margin-bottom: 12px; }
+.gw-detail-content table { width: 100%; }
+@media (max-width: 900px) {
+  .gw-detail .gw-detail-reading { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .gw-detail-reading .supplement { grid-column: 1; grid-row: 2; }
+}
+@media (max-width: 560px) {
+  .gw-detail .gw-project-head { flex-wrap: wrap; }
+  .gw-detail-metrics { gap: 10px 16px; }
+}
