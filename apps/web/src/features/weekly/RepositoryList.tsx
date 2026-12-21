@@ -7,6 +7,7 @@ import ProjectIntroduction from '../project/ProjectIntroduction';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { Button, State, Pagination, RepositoryAvatar } from '../../shared/WeeklyUI';
+import { captureDataEpoch } from '../../services/http';
 import { weeklyService, type WeeklyFilters, type SearchFilters, type FavoriteFilters } from '../../services/weekly';
 import type { Repository, Weekly, Match } from '../../services/contracts';
 
@@ -79,7 +80,8 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
   });
   const mutation = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => weeklyService.favorite(id, enabled),
-    onSettled: () => client.invalidateQueries({ queryKey: ['repositories'] }),
+    onMutate: () => captureDataEpoch(),
+    onSettled: (_data, _error, _vars, valid) => valid?.() ? client.invalidateQueries({ queryKey: ['repositories'] }) : undefined,
   });
   useEffect(() => {
     if (mode === 'weekly' || !result.isSuccess || result.isFetching || mutation.isPending) return;
