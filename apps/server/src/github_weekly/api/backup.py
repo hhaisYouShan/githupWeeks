@@ -3,8 +3,11 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, File, Query, Request, UploadFile
 from starlette.responses import Response
+from sqlalchemy import text
+
+from .task import ready_database
 
 from .errors import NotImplementedAPI
 from .schemas import (
@@ -38,14 +41,29 @@ PageNumber = Annotated[int, Query(ge=1)]
 
 
 @router.get(
-    "/data/info",
+    "/system/database",
     operation_id="database_info",
     summary="数据库信息",
     response_model=Envelope[DatabaseInfo],
 )
-async def database_info() -> Envelope[DatabaseInfo]:
-    """数据库信息。"""
-    raise NotImplementedAPI()
+async def database_info(request: Request) -> Envelope[DatabaseInfo]:
+    """在同一 SQLite 读取快照中查询数据库信息。"""
+    database = ready_database(request)
+    epoch = request.app.state.runtime.data_epoch
+    async with database.transaction() as session:
+        await session.execute(text("BEGIN"))
+        result = await session.execute(text("""
+            SELECT
+                (SELECT version_num FROM alembic_version) AS schema_version,
+                (SELECT page_count FROM pragma_page_count) *
+                    (SELECT page_size FROM pragma_page_size) AS size_bytes,
+                (SELECT count(*) FROM weekly_snapshots) AS snapshot_count,
+                (SELECT count(*) FROM repositories) AS repository_count,
+                (SELECT count(*) FROM favorites) AS favorite_count,
+                (SELECT count(*) FROM chat_sessions) AS session_count
+        """))
+        info = DatabaseInfo.model_validate(dict(result.mappings().one()))
+    return Envelope(data=info, data_epoch=epoch)
 
 
 @router.get(
