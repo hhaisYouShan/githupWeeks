@@ -111,3 +111,26 @@ async def test_stream_rejects_non_object_response(monkeypatch, kind, body):
     with pytest.raises(ProviderError) as exc:
         await anext(provider.stream([{"role": "user", "content": "hello"}]))
     assert exc.value.code == "UPSTREAM_UNAVAILABLE"
+
+
+@pytest.mark.parametrize(
+    "kind,body,success",
+    [
+        ("deepseek", 'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', True),
+        ("deepseek", 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', False),
+        ("ollama", '{"message":{"content":"OK"},"done":false}\n{"done":true,"done_reason":"stop"}\n', True),
+        ("ollama", '{"message":{"content":"OK"},"done":false}\n', False),
+    ],
+)
+async def test_stream_protocol_completion(monkeypatch, kind, body, success):
+    provider = HTTPProvider(ProviderConfig(kind, "http://localhost", "test"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+    monkeypatch.setattr(provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+    stream = provider.stream([{"role": "user", "content": "hello"}])
+    assert await anext(stream) == "OK"
+    if success:
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
+    else:
+        with pytest.raises(ProviderError):
+            await anext(stream)
