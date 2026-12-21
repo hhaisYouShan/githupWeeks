@@ -1,6 +1,7 @@
 """FastAPI 组合入口，基础服务与业务就绪状态分离。"""
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -109,6 +110,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
+            # 实例锁已持有，此时不存在本实例的活动下载。
+            for directory in (root / "database").glob("ghw-export-*"):
+                if directory.is_dir() and not directory.is_symlink():
+                    try:
+                        await asyncio.to_thread(shutil.rmtree, directory)
+                    except OSError:
+                        logger.warning("backup.cleanup_failed", module="system")
             app.state.secrets = SecretStore(root)
             logger.info("system.started", module="system", message="基础服务启动")
             app.state.database = None
