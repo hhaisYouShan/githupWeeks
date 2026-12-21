@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import AssistantPanel from '../assistant/AssistantPanel';
 import ProjectIntroduction from './ProjectIntroduction';
+import ProjectNotes from './ProjectNotes';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { captureDataEpoch } from '../../services/http';
@@ -10,6 +11,7 @@ import { weeklyService } from '../../services/weekly';
 import type { Detail } from '../../services/contracts';
 import { Button, RepositoryAvatar, State } from '../../shared/WeeklyUI';
 import './readme.css';
+import './notes.css';
 
 function ProjectHistory({ id }: { id: string }) {
   const history = useQuery({
@@ -130,9 +132,27 @@ function ProjectReadme({ repository, readme }: Detail) {
 }
 export default function ProjectPage() {
   const { owner = '', repo = '' } = useParams();
-  const [tab, setTab] = useState<'readme' | 'history'>('readme');
-  useEffect(() => setTab('readme'), [owner, repo]);
   const [params] = useSearchParams();
+  const [tab, setTab] = useState<'readme' | 'history' | 'notes'>(() => {
+    const value = params.get('tab');
+    return value === 'readme' || value === 'history' || value === 'notes'
+      ? value
+      : 'readme';
+  });
+  const [notesOpened, setNotesOpened] = useState(
+    () => params.get('tab') === 'notes',
+  );
+  useEffect(() => {
+    const value = params.get('tab');
+    setTab(
+      value === 'readme' || value === 'history' || value === 'notes'
+        ? value
+        : 'readme',
+    );
+  }, [owner, repo, params]);
+  useEffect(() => {
+    if (tab === 'notes') setNotesOpened(true);
+  }, [tab]);
   const period = params.get('period_date') ?? undefined;
   const client = useQueryClient();
   const detail = useQuery({
@@ -217,8 +237,15 @@ export default function ProjectPage() {
           <div className="gw-detail-tabs" role="group" aria-label="项目内容">
             <button type="button" aria-pressed={tab === 'readme'} onClick={() => setTab('readme')}>README</button>
             <button type="button" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>上榜记录</button>
+            <button type="button" aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>我的备注（{r.note_count ?? 0}）</button>
           </div>
-          {tab === 'readme' ? <ProjectReadme key={'readme-' + r.id} {...detail.data} /> : <ProjectHistory id={r.id} />}
+          {tab === 'readme' && <ProjectReadme key={'readme-' + r.id} {...detail.data} />}
+          {tab === 'history' && <ProjectHistory id={r.id} />}
+          {notesOpened && (
+            <div hidden={tab !== 'notes'}>
+              <ProjectNotes key={'notes-' + r.id} repositoryId={r.id} />
+            </div>
+          )}
         </div>
       </div>
     </section>

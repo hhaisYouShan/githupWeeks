@@ -5,7 +5,7 @@ from sqlalchemy import inspect, text
 from .connection import Database
 from .models import Base
 
-SCHEMA_REVISION = "0002_effective_items"
+SCHEMA_REVISION = "0003_repository_notes"
 
 
 async def verify_database(database: Database) -> None:

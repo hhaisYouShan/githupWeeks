@@ -34,19 +34,27 @@ def read_schema(
 
 @lru_cache(maxsize=1)
 def trusted_schema() -> tuple[SchemaEntry, ...]:
-    """使用本地正式迁移生成可信参考数据库。
+    """使用本地正式迁移生成当前可信参考数据库。
 
     只缓存不可变 Schema 数据，不缓存数据库连接，
     不访问正式业务数据库或外部凭证。
     """
-    from .initialize import migrate_new
+    from .verification import SCHEMA_REVISION
+
+    return trusted_schema_for(SCHEMA_REVISION)
+
+
+@lru_cache(maxsize=8)
+def trusted_schema_for(revision: str) -> tuple[SchemaEntry, ...]:
+    """使用本地正式迁移生成指定版本的可信参考数据库。"""
+    from .initialize import migrate_to
 
     with tempfile.TemporaryDirectory(
         prefix="ghw-schema-reference-"
     ) as temporary:
         path = Path(temporary) / "reference.sqlite3"
 
-        migrate_new(path)
+        migrate_to(path, revision)
 
         with closing(
             sqlite3.connect(
@@ -61,9 +69,15 @@ def trusted_schema() -> tuple[SchemaEntry, ...]:
 
 def validate_schema(
     db: sqlite3.Connection,
+    revision: str | None = None,
 ) -> None:
-    """拒绝与当前正式迁移不一致的数据库结构。"""
-    if read_schema(db) != trusted_schema():
+    """拒绝与指定正式迁移不一致的数据库结构。"""
+    expected = (
+        trusted_schema()
+        if revision is None
+        else trusted_schema_for(revision)
+    )
+    if read_schema(db) != expected:
         raise ValueError(
             "Unexpected database schema definition"
         )

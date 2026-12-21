@@ -9,11 +9,18 @@ from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
 
-from .models import Base
-from .schema_validation import validate_schema
+from .schema_validation import (
+    trusted_schema_for,
+    validate_schema,
+)
 
 MAX_DATABASE_BYTES = 8 * 1024**3
 MAX_MANIFEST_BYTES = 64 * 1024
+
+SUPPORTED_SCHEMA_VERSIONS = (
+    "0002_effective_items",
+    "0003_repository_notes",
+)
 
 # 与正式 Alembic 迁移中的不可变历史保护触发器保持一致。
 _PROTECTED_HISTORY_TABLES = (
@@ -77,7 +84,7 @@ def validate_history_triggers(
 
 
 def validate_archive(archive: Path, destination: Path, schema_version: str) -> None:
-    """仅接受当前格式及当前 Schema；失败时删除不完整的候选库。"""
+    """接受当前版本及上一正式版本备份；失败时删除不完整的候选库。"""
     created = False
     try:
         with ZipFile(archive) as package:
@@ -98,10 +105,15 @@ def validate_archive(archive: Path, destination: Path, schema_version: str) -> N
                 raise ValueError("Database size exceeds limit")
             with package.open(manifest_info) as stream:
                 manifest = json.loads(stream.read(MAX_MANIFEST_BYTES + 1))
+            manifest_version = (
+                manifest.get("schema_version")
+                if isinstance(manifest, dict)
+                else None
+            )
             if not isinstance(manifest, dict) or (
                 type(manifest.get("format_version")) is not int
                 or manifest["format_version"] != 1
-                or manifest.get("schema_version") != schema_version
+                or manifest_version not in SUPPORTED_SCHEMA_VERSIONS
                 or manifest.get("database") != "database.sqlite3"
                 or type(manifest.get("size_bytes")) is not int
                 or manifest["size_bytes"] != database_info.file_size
@@ -119,40 +131,61 @@ def validate_archive(archive: Path, destination: Path, schema_version: str) -> N
                     target.write(chunk)
             if total != database_info.file_size or digest.hexdigest() != manifest.get("sha256"):
                 raise ValueError("Backup checksum mismatch")
-        with closing(sqlite3.connect(destination.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-            db.execute("PRAGMA trusted_schema=OFF")
-            deadline = time.monotonic() + 120
-            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10000)
-            objects = db.execute(
-                "SELECT name, type FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
-            ).fetchall()
-            tables = {name for name, kind in objects if kind == "table"}
-            if tables != set(Base.metadata.tables) | {"alembic_version"}:
-                raise ValueError("Unexpected database tables")
-            if {name for name, kind in objects if kind == "view"} != {"effective_snapshot_items"}:
-                raise ValueError("Unexpected database views")
-            validate_history_triggers(db)
-            validate_schema(db)
-            for name, table in Base.metadata.tables.items():
-                columns = db.execute("SELECT name FROM pragma_table_xinfo(?)", (name,)).fetchall()
-                if {column[0] for column in columns} != set(table.columns.keys()):
-                    raise ValueError("Unexpected database columns")
-            if db.execute("SELECT 1 FROM ai_model_configs WHERE secret_ref IS NOT NULL LIMIT 1").fetchone():
-                raise ValueError("Imported model credential reference")
-            if db.execute(
-                "SELECT 1 FROM app_settings WHERE key='github_settings' "
-                "AND json_extract(value_json, '$.secret_ref') IS NOT NULL"
-            ).fetchone():
-                raise ValueError("Imported GitHub credential reference")
-            if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                raise ValueError("Invalid database integrity")
-            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                raise ValueError("Invalid database foreign keys")
-            if db.execute("SELECT version_num FROM alembic_version").fetchall() != [(schema_version,)]:
-                raise ValueError("Incompatible database schema")
-            if db.execute("SELECT count(*) FROM system_state WHERE id=1").fetchone() != (1,):
-                raise ValueError("Missing system state")
+        _validate_database(destination, manifest_version, manifest_version)
+        if manifest_version == "0002_effective_items":
+            from .initialize import migrate_to
+
+            migrate_to(destination, "0003_repository_notes")
+            _validate_database(
+                destination,
+                "0003_repository_notes",
+                "0003_repository_notes",
+            )
     except BaseException:
         if created:
             destination.unlink(missing_ok=True)
         raise
+
+
+def _validate_database(
+    path: Path,
+    revision: str,
+    expected_alembic_version: str,
+) -> None:
+    """按指定版本校验结构、完整性及凭证隔离。"""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        deadline = time.monotonic() + 120
+        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10000)
+        objects = db.execute(
+            "SELECT name, type FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        tables = {name for name, kind in objects if kind == "table"}
+        if tables != _schema_tables_and_views(revision)[0]:
+            raise ValueError("Unexpected database tables")
+        if {name for name, kind in objects if kind == "view"} != _schema_tables_and_views(revision)[1]:
+            raise ValueError("Unexpected database views")
+        validate_history_triggers(db)
+        validate_schema(db, revision)
+        if db.execute("SELECT 1 FROM ai_model_configs WHERE secret_ref IS NOT NULL LIMIT 1").fetchone():
+            raise ValueError("Imported model credential reference")
+        if db.execute(
+            "SELECT 1 FROM app_settings WHERE key='github_settings' "
+            "AND json_extract(value_json, '$.secret_ref') IS NOT NULL"
+        ).fetchone():
+            raise ValueError("Imported GitHub credential reference")
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise ValueError("Invalid database integrity")
+        if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ValueError("Invalid database foreign keys")
+        if db.execute("SELECT version_num FROM alembic_version").fetchall() != [(expected_alembic_version,)]:
+            raise ValueError("Incompatible database schema")
+        if db.execute("SELECT count(*) FROM system_state WHERE id=1").fetchone() != (1,):
+            raise ValueError("Missing system state")
+
+
+def _schema_tables_and_views(revision: str) -> tuple[set[str], set[str]]:
+    entries = trusted_schema_for(revision)
+    tables = {name for kind, name, _, _ in entries if kind == "table"}
+    views = {name for kind, name, _, _ in entries if kind == "view"}
+    return tables, views

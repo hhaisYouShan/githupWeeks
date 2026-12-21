@@ -8,6 +8,7 @@ from . import (
     collection,
     events,
     favorite,
+    notes,
     repository,
     search,
     settings,
@@ -22,6 +23,7 @@ router.include_router(weekly.router)
 router.include_router(search.router)
 router.include_router(favorite.router)
 router.include_router(repository.router)
+router.include_router(notes.router)
 router.include_router(collection.router)
 router.include_router(task.router)
 router.include_router(settings.router)

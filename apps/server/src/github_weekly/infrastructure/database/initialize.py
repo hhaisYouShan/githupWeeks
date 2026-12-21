@@ -15,14 +15,20 @@ from github_weekly.modules.scheduler.policy import new_period
 from github_weekly.shared.time import new_id, utc_ms, week_start
 
 from .connection import Database
+from .schema_upgrade import upgrade_database
 from .verification import verify_database
 
 
-def migrate_new(path: Path) -> None:
-    """只对新库执行正式 Alembic 迁移。"""
+def migrate_to(path: Path, revision: str) -> None:
+    """执行正式 Alembic 迁移到指定 revision。"""
     config = Config(str(Path(__file__).resolve().parents[4] / "alembic.ini"))
     config.attributes["database_path"] = path
-    command.upgrade(config, "head")
+    command.upgrade(config, revision)
+
+
+def migrate_new(path: Path) -> None:
+    """只对新库执行正式 Alembic 迁移到 head。"""
+    migrate_to(path, "head")
 
 
 async def seed(database: Database, now: datetime) -> tuple[UUID, str | None]:
@@ -85,6 +91,12 @@ async def initialize_database(
     """首次初始化或打开已验证的现有数据库。"""
     if not path.exists():
         await asyncio.to_thread(migrate_new, path)
+    else:
+        await asyncio.to_thread(
+            upgrade_database,
+            path,
+            path.parent.parent / "recovery",
+        )
     database = Database(path)
     try:
         await verify_database(database)

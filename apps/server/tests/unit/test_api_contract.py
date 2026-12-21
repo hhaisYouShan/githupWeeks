@@ -33,7 +33,8 @@ def test_openapi_contract() -> None:
 
     # F10 简化后，原有 61 个操作移除 10 个，
     # 新增数据库信息、备份导出、备份恢复 3 个操作。
-    assert len(operations) == 54, sorted(operations)
+    # 后续新增项目备注 4 个操作。
+    assert len(operations) == 58, sorted(operations)
 
     operation_ids = [
         operation["operationId"]
@@ -42,6 +43,14 @@ def test_openapi_contract() -> None:
 
     assert all(operation_ids)
     assert len(set(operation_ids)) == len(operation_ids)
+
+    for operation_id in (
+        "list_repository_notes",
+        "create_repository_note",
+        "update_repository_note",
+        "delete_repository_note",
+    ):
+        assert operation_id in operation_ids, operation_id
 
     assert operations[
         ("/api/v1/collection/live-preview", "get")

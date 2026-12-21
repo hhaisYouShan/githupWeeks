@@ -5,7 +5,7 @@
 
 > **临时验收规则（2026-12-19，BE-01～BE-04）**：正式规则仍为北京时间周一 09:00 至周六 00:00 前；本次验收临时延长至周日 00:00 前（左闭右开）。周六允许手动采集；周一自动触发、重试预算、并发、在途跨截止提交等规则不变。涉及截止的 DEC-14/21/23/48、AC-R04/R05、AC-FINAL-01 及页面提示，验收期间将周五最后一刻/周六截止分别替换为周六最后一刻/周日截止。PROJECT-CTRL 确认验收结束后恢复正式规则。已决算历史周期不重开；当前 pending 周期启动/调度时同步截止。已豁免或漏采的验收库使用独立新测试数据目录，不删除原库。设置接口保留正式截止日 `deadline_weekday`，当前生效日由 `effective_deadline_weekday` 返回。
 
-V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。F10 数据管理简化后，V1 接口契约共 54 个操作。原有 10 个数据管理操作已移除，现已实现数据库信息查询、备份导出和备份恢复 3 个操作。数据库恢复采用 multipart/form-data 上传备份文件，必须显式提交 confirm=true，恢复成功后返回新的 data_epoch。GitHub 配置、采集规则、周榜采集、项目资料、README 刷新、中文介绍和项目问答已接入。
+V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。F10 数据管理简化后，V1 接口契约共 58 个操作。原有 10 个数据管理操作已移除，现已实现数据库信息查询、备份导出和备份恢复 3 个操作。数据库恢复采用 multipart/form-data 上传备份文件，必须显式提交 confirm=true，恢复成功后返回新的 data_epoch。GitHub 配置、采集规则、周榜采集、项目资料、README 刷新、中文介绍和项目问答已接入。
 
 ## 公共约定
 
@@ -38,6 +38,10 @@ V1 路径前缀为 `/api/v1`，存活检查为 `/api/system/health`。F10 数据
 | repository | GET | `/repositories/{repository_id}/readme` | repository_id: UUID | Readme (200) | README 缓存 |
 | repository | POST | `/repositories/{repository_id}/readme/refresh` | repository_id: UUID, body: OperationRequest | TaskAccepted (202) | 手动刷新 |
 | repository | POST | `/repositories/{repository_id}/introduction/regenerate` | repository_id: UUID, body: OperationRequest | TaskAccepted (202) | 重新生成介绍 |
+| notes | GET | `/repositories/{repository_id}/notes` | repository_id: UUID, page: PageNumber = 1 | RepositoryNotePage (200) | 项目备注分页（按创建时间倒序） |
+| notes | POST | `/repositories/{repository_id}/notes` | repository_id: UUID, body: RepositoryNoteCreate | RepositoryNote (201) | 新建个人备注 |
+| notes | PUT | `/repositories/{repository_id}/notes/{note_id}` | repository_id: UUID, note_id: UUID, body: RepositoryNoteUpdate | RepositoryNote (200) | 更新备注（乐观锁 revision） |
+| notes | DELETE | `/repositories/{repository_id}/notes/{note_id}` | repository_id: UUID, note_id: UUID, revision: int | RepositoryNoteDeleted (200) | 删除备注（乐观锁 revision） |
 | collection | GET | `/collection/overview` | 无 | CollectionOverview (200) | 采集管理概览 |
 | collection | GET | `/collection/live-preview` | 无 | LiveTrendingPreview (200) | 只读实时预览，返回 fetched_at、source_url 和 items，不写历史快照 |
 | collection | POST | `/collection/run` | body: ManualCollection | TaskAccepted (202) | 手动采集或确认替换在途 |
@@ -153,6 +157,7 @@ introduction:Introduction
 metrics:Metrics
 favorite:bool
 favorited_at:int|null
+note_count:int=0
 appearance_count:int
 consecutive_count:int
 appearance_status:Literal['first','continuous','again']|null
@@ -288,6 +293,51 @@ end:int
 repository_id:UUID
 favorite:bool
 favorited_at:int|null
+```
+
+### RepositoryNote
+
+项目个人备注，仅保存在本地数据库，不进入 AI 介绍或问答上下文，不发送给第三方。
+
+```text
+id:UUID
+repository_id:UUID
+content:str
+revision:int
+created_at:int
+updated_at:int
+```
+
+### RepositoryNoteCreate
+
+```text
+content:str=Field(min_length=1,max_length=10000)
+```
+
+### RepositoryNoteUpdate
+
+```text
+content:str=Field(min_length=1,max_length=10000)
+revision:StrictInt=Field(ge=0)
+```
+
+乐观锁：`revision` 不匹配返回 409 `REVISION_CONFLICT`。
+
+### RepositoryNotePage
+
+```text
+items:list[RepositoryNote]
+total:int
+page:int
+page_size:int
+total_pages:int
+```
+
+### RepositoryNoteDeleted
+
+```text
+deleted:bool
+id:UUID
 ```
 
 ### Task
@@ -824,6 +874,12 @@ error_code:str|null
 message:str|null
 generation:Generation|null
 ```
+
+## 个人备注与数据库升级
+
+个人备注（`repository_notes`）仅供本地用户使用，同一项目允许多条备注，按创建时间倒序分页。备注正文不进入项目列表、详情、中文介绍或 AI 问答的上下文；仅在 `GET /repositories/{repository_id}/notes` 及对应编辑接口返回。列表接口通过 `Repository.note_count` 返回备注数量，不逐项目单独请求备注正文。删除、更新使用乐观锁 `revision`，冲突返回 409 `REVISION_CONFLICT`。备注仅在本地备份中保留，导出备份时备注随数据库一并导出，恢复时按时间点语义覆盖。
+
+数据库 Schema 版本从 `0002_effective_items` 升级至 `0003_repository_notes`。启动时对旧库执行受控升级：先在隔离候选副本中完成迁移，验证与正式新建 0003 Schema 一致后再安全替换，保留原有快照、收藏、会话、模型、设置、任务及凭证引用；失败保留可打开的 0002 原库，崩溃后下次启动可恢复。导入备份同时接受 0002 与 0003 两种版本，0002 备份在临时候选库内升级至 0003 后再进入恢复事务。
 
 ## 枚举
 
