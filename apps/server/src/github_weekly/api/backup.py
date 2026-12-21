@@ -80,8 +80,8 @@ def _build_export(source: Path, directory: Path) -> Path:
             # 导出副本清除凭证引用；原数据库及 Keyring 不受影响。
             target.execute("UPDATE ai_model_configs SET secret_ref=NULL")
             target.execute(
-                "UPDATE app_settings SET value_json=? WHERE key='github_settings'",
-                (json.dumps({"secret_ref": None}),),
+                "UPDATE app_settings SET value_json=json_remove(value_json, '$.secret_ref') "
+                "WHERE key='github_settings'"
             )
             target.commit()
             target.execute("PRAGMA journal_mode=DELETE")
