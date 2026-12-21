@@ -31,7 +31,7 @@ export default function ProjectIntroduction({repository, compact=false}:{
   return <section aria-label="项目介绍">
     {!compact && <h2>项目介绍</h2>}
     <p>{content || repository.description || '暂无介绍'}</p>
-    <div className="gw-toolbar">
+    {!(compact && needsModel && !generate.isError) && <div className="gw-toolbar">
       {!compact && content && generated_at && <small>生成于 {beijingTime(generated_at)}</small>}
       {stale && <span>待更新</span>}
       {status && <span role="status">{status}</span>}
@@ -40,7 +40,7 @@ export default function ProjectIntroduction({repository, compact=false}:{
         : <Button disabled={busy} onClick={()=>generate.mutate()}>
             {content?'重新生成介绍':failed?'重试生成介绍':'生成中文介绍'}
           </Button>}
-    </div>
+    </div>}
     {generate.isError && !needsModel && <p role="alert">{generate.error.message}</p>}
     {!compact && content && repository.description && <p>原文 · {repository.description}</p>}
   </section>;

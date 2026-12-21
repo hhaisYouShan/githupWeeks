@@ -4,7 +4,7 @@ import { State } from "../../shared/WeeklyUI";
 import { requestError, weeklyBoard } from "../../services/weeklyBoard";
 import { CurrentCollection } from "./CurrentCollection";
 
-export function CurrentCollectionSection() {
+export function CurrentCollectionSection({displayedSnapshot}:{displayedSnapshot?:string}) {
   const client = useQueryClient();
   const overview = useQuery({
     queryKey: ["collection", "overview"],
@@ -29,5 +29,6 @@ export function CurrentCollectionSection() {
         retry={() => void overview.refetch()}
       />
     );
+  if (displayedSnapshot && period?.snapshot_id === displayedSnapshot && !overview.data.active_collection && period.next_retry_at == null) return null;
   return <CurrentCollection overview={overview.data} management={false} />;
 }

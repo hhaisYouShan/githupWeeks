@@ -46,6 +46,6 @@ export default function SettingsPage(){
     <nav className="gw-tabs" aria-label="设置分类">
       {tabs.map(([id,label])=><Button key={id} aria-pressed={tab===id} onClick={()=>setParams({tab:id})}>{label}</Button>)}
     </nav>
-    {tab==='github'?<GithubSettingsPage/>:tab==='models'?<ModelSettingsPage/>:tab==='collection'?<CollectionRules/>:<GeneralSettingsPage/>}
+    <div className={'preferences '+tab}>{tab==='github'?<GithubSettingsPage/>:tab==='models'?<ModelSettingsPage/>:tab==='collection'?<CollectionRules/>:<GeneralSettingsPage/>}</div>
   </>;
 }

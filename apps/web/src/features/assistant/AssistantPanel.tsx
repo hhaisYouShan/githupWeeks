@@ -178,14 +178,14 @@ export default function AssistantPanel(props:PanelProps){
     return client.invalidateQueries({queryKey:['sessions',repositoryId]});
   }});
   const remove=useMutation({mutationFn:chatService.delete,onSuccess:onDeleted});
-  return <section aria-label="AI 助手" className="gw-chat">
+  return <section id="assistant" aria-label="AI 助手" className="gw-chat">
     <div className="gw-toolbar">
       <h2>AI 助手</h2>
       {list.length>0 && <select aria-label="历史会话" disabled={create.isPending} value={id} onChange={e=>select(e.target.value)}>
         {id&&!list.some(s=>s.id===id)&&<option value={id}>当前会话</option>}
         {list.map(s=><option key={s.id} value={s.id}>{s.title}{s.active_generation_id?' · 生成中':''}</option>)}
       </select>}
-      <Button disabled={!gate.allowed||create.isPending} onClick={()=>create.mutate()}>新建会话</Button>
+      {gate.allowed&&<Button disabled={create.isPending} onClick={()=>create.mutate()}>新建会话</Button>}
       {id&&<Button disabled={remove.isPending||create.isPending} onClick={()=>setDeleting(id)}>删除会话</Button>}
     </div>
     <small>{readme.usable_for_chat ? <>基于项目资料和 README v{readme.content_version}{readme.fetch_status!=='succeeded'&&'（旧缓存）'}</> : '暂无可用 README，仅基于项目资料回答'} · 不读取源码</small>
