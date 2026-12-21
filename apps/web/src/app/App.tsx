@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { usePreferences } from '../stores/preferences';
 import { Button, State, SearchBox } from '../shared/WeeklyUI';
+import { acceptDataEpoch } from '../services/http';
 import { systemService } from '../services/system';
 import RepositoryList from '../features/weekly/RepositoryList';
 import ArchiveList from '../features/archive/ArchiveList';
@@ -34,12 +35,15 @@ export default function App() {
     let active = true;
     const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== 'system-status' };
     if (!available) {
+      acceptDataEpoch(undefined);
       setAcceptedEpoch(undefined);
       void client.cancelQueries(filter);
     } else if (acceptedEpoch !== nextEpoch) {
       void client.cancelQueries(filter).then(() => {
         if (!active) return;
         client.removeQueries(filter);
+        client.getMutationCache().clear();
+        acceptDataEpoch(nextEpoch);
         setAcceptedEpoch(nextEpoch);
       });
     }
