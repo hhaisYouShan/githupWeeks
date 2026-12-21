@@ -99,9 +99,13 @@ async def recover(session: AsyncSession, now: int) -> None:
         queue.finish(session, task, now, "interrupted", "介绍生成中断", attempt, "INTERRUPTED")
 
 
-async def run_one(db: Database, models: ModelService) -> bool:
+async def run_one(
+    db: Database, models: ModelService, stop: asyncio.Event | None = None
+) -> bool:
     now = utc_ms()
     async with db.transaction(immediate=True) as session:
+        if stop is not None and stop.is_set():
+            return False
         # 只等当前项目的资料，其他仓库仍可继续采集。未配置时保留队列，首次配置后自动接续。
         waiting = select(Tasks.repository_id).where(
             Tasks.task_type.in_(enrichment.GITHUB_KINDS), Tasks.status.in_(("queued", "running"))
@@ -117,7 +121,7 @@ async def run_one(db: Database, models: ModelService) -> bool:
             .order_by(Tasks.priority.desc(), Tasks.created_at, Tasks.id)
             .limit(1)
         )
-        if not task or await policy.paused(session):
+        if not task or await policy.paused(session) or (stop is not None and stop.is_set()):
             return False
         repo = await session.get(Repositories, task.repository_id)
         intro = await session.get(RepositoryIntroductions, task.repository_id)
@@ -135,6 +139,8 @@ async def run_one(db: Database, models: ModelService) -> bool:
         ):
             return False
         payload, desc_hash, readme_hash = await sources(session, repo)
+        if stop is not None and stop.is_set():
+            return False
         if not intro:
             intro = RepositoryIntroductions(repository_id=repo.id, request_revision=0)
             session.add(intro)
@@ -233,9 +239,9 @@ async def worker(
     db: Database, models: ModelService, runtime: Runtime,
     stop: asyncio.Event | None = None,
 ) -> None:
-    while runtime.ready and not (stop and stop.is_set()):
+    while (runtime.ready if stop is None else not stop.is_set()):
         try:
-            if await run_one(db, models):
+            if runtime.ready and await run_one(db, models, stop):
                 continue
         except Exception as exc:
             logger.error(
