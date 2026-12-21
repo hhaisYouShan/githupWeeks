@@ -183,6 +183,8 @@ class ModelService:
                 ).rstrip("/"):
                     raise APIError(422, "VALIDATION_ERROR", "修改服务地址或类型时须重新指定密钥")
                 key = await self._key(row.secret_ref)
+                if row.secret_ref and not key:
+                    raise APIError(409, "CREDENTIAL_REQUIRED", "请重新配置模型凭证")
         start = monotonic()
         error = None
         message = "连接成功"
@@ -193,11 +195,14 @@ class ModelService:
                     base_url=str(draft.base_url),
                     model_name=draft.model_name,
                     api_key=key,
-                    timeout=float(str(draft.parameters.get("timeout", 30))),
+                    timeout=float(str(draft.parameters.get("timeout", 60))),
                     parameters={
-                        k: v
-                        for k, v in draft.parameters.items()
-                        if isinstance(v, (int, float)) and not isinstance(v, bool)
+                        "temperature": 0.2,
+                        **{
+                            k: v
+                            for k, v in draft.parameters.items()
+                            if isinstance(v, (int, float)) and not isinstance(v, bool)
+                        },
                     },
                 )
             )
