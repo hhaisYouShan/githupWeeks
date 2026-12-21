@@ -8,7 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { Button, State, Pagination, RepositoryAvatar } from '../../shared/WeeklyUI';
 import { weeklyService, type WeeklyFilters } from '../../services/weekly';
-import type { Repository, Weekly } from '../../services/contracts';
+import type { Repository, Weekly, Match } from '../../services/contracts';
 
 const appearances = [
   ['all', '全部项目'],
@@ -49,14 +49,15 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
     enabled: mode !== 'search' || q.length > 0,
     queryFn: async ({
       signal,
-    }): Promise<{ items: Repository[]; total: number; page: number; weekly: Weekly | null }> => {
+    }): Promise<{ items: Repository[]; total: number; page: number; weekly: Weekly | null; matches?: Record<string, Match[]> }> => {
       if (mode === 'weekly') {
         const x = await weeklyService.weekly(date, signal, filters);
         return { items: x.items, total: x.items.length, page: 1, weekly: x };
       }
       if (mode === 'search') {
         const x = await weeklyService.search(q, page, signal);
-        return { ...x, items: x.items.map((i) => i.repository), weekly: null };
+        return { ...x, items: x.items.map((i) => i.repository), weekly: null,
+          matches: Object.fromEntries(x.items.map((i) => [i.repository.id, i.matches])) };
       }
       return { ...(await weeklyService.favorites(page, signal)), weekly: null };
     },
@@ -228,6 +229,14 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
                   </small>
                 </h2>
                 <ProjectIntroduction repository={r} compact />
+                {mode === 'search' && result.data.matches?.[r.id]?.map((match, index) => {
+                  const chars = Array.from(match.text);
+                  const valid = Number.isInteger(match.start) && Number.isInteger(match.end) &&
+                    match.start >= 0 && match.end > match.start && match.end <= chars.length;
+                  return <p className="caption" key={index}>
+                    {match.field}: {valid ? <>{chars.slice(0, match.start).join('')}<mark>{chars.slice(match.start, match.end).join('')}</mark>{chars.slice(match.end).join('')}</> : match.text}
+                  </p>;
+                })}
                 <span className="metrics">
                   <b>{r.language ?? '未知语言'}</b> <Icon name="star" size={14} />
                   {r.metrics.stars_total?.toLocaleString() ?? '—'}
