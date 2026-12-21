@@ -80,9 +80,17 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   useEffect(()=>{
     if(!runningId||!streamError)return;
     const controller=new AbortController();
-    const timer=setInterval(()=>void chatService.generation(runningId,controller.signal).then(setActive).catch(error=>{
-      if(error instanceof ApiError && error.status===404)onDeleted();
-    }),2000);
+    let pending=false;
+    const timer=setInterval(async()=>{
+      if(pending||controller.signal.aborted)return;
+      pending=true;
+      try{
+        const value=await chatService.generation(runningId,controller.signal);
+        if(!controller.signal.aborted)setActive(value);
+      }catch(error){
+        if(!controller.signal.aborted && error instanceof ApiError && error.status===404)onDeleted();
+      }finally{pending=false;}
+    },2000);
     return ()=>{clearInterval(timer);controller.abort();};
   },[runningId,streamError,onDeleted]);
 
@@ -148,7 +156,7 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
     <div className="gw-toolbar">
       <Button className="gw-send" disabled={!canSend||!draft.trim()} onClick={()=>send(draft.trim())}>发送</Button>
       {runningId && <Button disabled={action.isPending} onClick={()=>action.mutate({kind:'stop',generationId:runningId})}>停止生成</Button>}
-      {last?.role==='assistant' && !runningId && <Button disabled={!canSend} onClick={()=>action.mutate({kind:'regenerate',messageId:last.id,key:retry?.kind==='regenerate'?retry.key:crypto.randomUUID()})}>重新生成</Button>}
+      {last?.role==='assistant' && !runningId && <Button disabled={!canSend} onClick={()=>action.mutate({kind:'regenerate',messageId:last.id,key:retry?.kind==='regenerate'&&retry.messageId===last.id?retry.key:crypto.randomUUID()})}>重新生成</Button>}
     </div>
   </>;
 }
