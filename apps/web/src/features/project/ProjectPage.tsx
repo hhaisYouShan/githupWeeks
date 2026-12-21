@@ -164,7 +164,10 @@ export default function ProjectPage() {
         client.invalidateQueries({ queryKey: ['repositories'] }),
       ]),
   });
-  const { hash } = useLocation();
+  const { hash, state: navigationState } = useLocation();
+  const candidate = navigationState?.returnTo;
+  const returnTo = typeof candidate === 'string' && /^\/(?:weekly\/[^/?#]+|search|favorites)?(?:\?[^#]*)?$/.test(candidate)
+    ? candidate : period ? '/weekly/' + encodeURIComponent(period) : '/';
   const loaded = !!detail.data;
   useEffect(() => {
     if (loaded && hash === '#assistant') document.getElementById('assistant')?.scrollIntoView();
@@ -177,7 +180,7 @@ export default function ProjectPage() {
   const { repository: r, chat_gate, metadata_refresh_active, metadata_fields } = detail.data;
   return (
     <section className="gw-detail">
-      <Link to={period ? '/weekly/' + period : '/'}>← 返回榜单</Link>
+      <Link to={returnTo}>← {returnTo.startsWith('/search') ? '返回搜索' : returnTo.startsWith('/favorites') ? '返回收藏' : '返回榜单'}</Link>
       {error}
       <div className="gw-project-head">
         <RepositoryAvatar url={r.avatar_url} name={r.name} />
