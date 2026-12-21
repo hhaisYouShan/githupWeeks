@@ -340,6 +340,7 @@ export interface CollectionOverview {
   retry_remaining: number;
   metadata: WorkCounts;
   introductions: WorkCounts;
+  introduction_revision: number;
   introduction_waiting_reasons: IntroductionWaitingCounts;
 }
 export interface WorkCounts {
@@ -363,6 +364,6 @@ export interface GithubUpdate {revision:number;token_action:'keep'|'replace'|'cl
 export interface GithubTest {token?:string;use_saved_token:boolean;draft_id:string}
 export interface ConnectionResult {draft_id:string;success:boolean;message:string;latency_ms:number|null;error_code:string|null;rate_limit_remaining:number|null;rate_limit_reset_at:number|null}
 export interface CollectionSettings {timezone:'Asia/Shanghai';scheduled_weekday:'Monday';scheduled_time:'09:00';deadline_weekday:'Saturday';effective_deadline_weekday:'Saturday'|'Sunday';deadline_time:'00:00';retry_minutes:number[];next_scheduled_at:number|null}
-export interface ModelDraft {name:string;provider:Provider;base_url:string;model_name:string;enabled:boolean;parameters:Record<string,unknown>;key_action:'keep'|'replace'|'clear';api_key?:string}
+export interface ModelDraft {name:string;provider:Provider;base_url:string;model_name:string;enabled:boolean;parameters:Record<string,unknown>;key_action:'keep'|'replace'|'clear';api_key?:string;tested_draft_id?:string}
 export interface ModelSelection {default_chat_model_id:string|null;introduction_model_id:string|null;revision:number}
 export interface ModelDelete {revision:number;replacement_default_id?:string|null;replacement_introduction_id?:string|null}

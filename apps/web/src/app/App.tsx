@@ -61,7 +61,11 @@ export default function App() {
     if (!businessReady) { previousWork.current = undefined; return; }
     if (!work.isSuccess) return;
     const counts = work.data.introductions;
-    const signature = JSON.stringify(counts);
+
+    const signature = JSON.stringify({
+      counts,
+      revision: work.data.introduction_revision ?? 0,
+    });
     if (previousWork.current !== undefined && previousWork.current !== signature) {
       void client.invalidateQueries({queryKey:['repositories']});
       void client.invalidateQueries({queryKey:['project']});

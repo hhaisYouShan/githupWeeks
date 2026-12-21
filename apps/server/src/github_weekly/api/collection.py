@@ -9,7 +9,10 @@ from pydantic import BaseModel
 from sqlalchemy import func, select, text
 
 from github_weekly.infrastructure.database.connection import Database
-from github_weekly.infrastructure.database.models import Tasks
+from github_weekly.infrastructure.database.models import (
+    TaskEvents,
+    Tasks,
+)
 from github_weekly.infrastructure.github.trending import (
     REQUEST_TIMEOUT_SECONDS,
     TRENDING_URL,
@@ -100,6 +103,22 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
             now,
         )
 
+        # 介绍重新生成成功时，即使任务数量不变，
+        # 最新成功事件 ID 仍会变化。
+        introduction_revision = await session.scalar(
+            select(TaskEvents.id)
+            .join(
+                Tasks,
+                Tasks.id == TaskEvents.task_id,
+            )
+            .where(
+                Tasks.task_type == "introduction_generate",
+                TaskEvents.event_type == "succeeded",
+            )
+            .order_by(TaskEvents.id.desc())
+            .limit(1)
+        )
+
         period_id = str(period.id) if period else None
         data = CollectionOverview(
             current_period=period,
@@ -110,6 +129,9 @@ async def collection_overview(request: Request) -> Envelope[CollectionOverview]:
             retry_remaining=len(policy.RETRY_MINUTES) - period.retry_used if period else 0,
             metadata=counts["metadata_refresh"],
             introductions=counts["introduction_generate"],
+            introduction_revision=int(
+                introduction_revision or 0
+            ),
             introduction_waiting_reasons=waiting_reasons,
         )
     return Envelope(data=data, data_epoch=request.app.state.runtime.data_epoch)

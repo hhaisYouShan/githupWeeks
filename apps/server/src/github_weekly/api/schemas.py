@@ -375,6 +375,7 @@ class CollectionOverview(Contract):
     retry_remaining: int
     metadata: WorkCounts
     introductions: WorkCounts
+    introduction_revision: int = 0
     introduction_waiting_reasons: dict[
         IntroductionWaitingReason,
         int,
@@ -538,6 +539,7 @@ class ModelDraft(Contract):
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
     key_action: Literal["keep", "replace", "clear"] = "keep"
     api_key: SecretStr | None = None
+    tested_draft_id: UUID | None = None
 
 
 class ModelUpdate(Contract):

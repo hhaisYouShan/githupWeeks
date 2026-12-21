@@ -6,7 +6,6 @@ from fastapi import APIRouter, Request
 
 from github_weekly.modules.settings.general_service import GeneralSettingsService
 from github_weekly.modules.settings.github_service import SettingsService
-from github_weekly.modules.settings.model_service import ModelService
 
 from .schemas import (
     CollectionSettings,
@@ -140,7 +139,7 @@ async def get_collection_settings(request: Request) -> Envelope[CollectionSettin
     response_model=Envelope[list[ModelConfig]],
 )
 async def list_models(request: Request) -> Envelope[list[ModelConfig]]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.list_models(), data_epoch=request.app.state.runtime.data_epoch
     )
@@ -154,7 +153,7 @@ async def list_models(request: Request) -> Envelope[list[ModelConfig]]:
     status_code=201,
 )
 async def create_model(request: Request, body: ModelDraft) -> Envelope[ModelConfig]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.create_model(body), data_epoch=request.app.state.runtime.data_epoch
     )
@@ -167,7 +166,7 @@ async def create_model(request: Request, body: ModelDraft) -> Envelope[ModelConf
     response_model=Envelope[ConnectionResult],
 )
 async def test_model(request: Request, body: ModelTest) -> Envelope[ConnectionResult]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.test_model(body), data_epoch=request.app.state.runtime.data_epoch
     )
@@ -180,7 +179,7 @@ async def test_model(request: Request, body: ModelTest) -> Envelope[ConnectionRe
     response_model=Envelope[ModelSelection],
 )
 async def get_model_selection(request: Request) -> Envelope[ModelSelection]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.get_selection(), data_epoch=request.app.state.runtime.data_epoch
     )
@@ -195,7 +194,7 @@ async def get_model_selection(request: Request) -> Envelope[ModelSelection]:
 async def update_model_selection(
     request: Request, body: ModelSelection
 ) -> Envelope[ModelSelection]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.update_selection(body), data_epoch=request.app.state.runtime.data_epoch
     )
@@ -208,7 +207,7 @@ async def update_model_selection(
     response_model=Envelope[ModelConfig],
 )
 async def get_model(request: Request, model_id: UUID) -> Envelope[ModelConfig]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.get_model(model_id), data_epoch=request.app.state.runtime.data_epoch
     )
@@ -223,7 +222,7 @@ async def get_model(request: Request, model_id: UUID) -> Envelope[ModelConfig]:
 async def update_model(
     request: Request, model_id: UUID, body: ModelUpdate
 ) -> Envelope[ModelConfig]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.update_model(model_id, body),
         data_epoch=request.app.state.runtime.data_epoch,
@@ -237,7 +236,7 @@ async def update_model(
     response_model=Envelope[Deleted],
 )
 async def delete_model(request: Request, model_id: UUID, body: ModelDelete) -> Envelope[Deleted]:
-    service = ModelService(request.app.state.database, request.app.state.secrets)
+    service = request.app.state.models
     return Envelope(
         data=await service.delete_model(model_id, body),
         data_epoch=request.app.state.runtime.data_epoch,

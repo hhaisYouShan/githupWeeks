@@ -17,11 +17,27 @@ function ModelForm({model,onClose}:{model?:ModelConfig;onClose:()=>void}){
  useEffect(()=>{if(!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true;};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
  const [draftId,setDraftId]=useState(()=>crypto.randomUUID());
  const update=(patch:Partial<ModelDraft>)=>{setDirty(true);test.reset();setDraft(d=>({...d,...patch}));setDraftId(crypto.randomUUID());};
- const save=useMutation({gcTime:0,mutationFn:()=>model?settingsService.updateModel(model.id,model.revision,draft):settingsService.createModel(draft),onMutate:()=>captureDataEpoch(),onSuccess:(_data,_vars,valid)=>{if(!valid?.())return;setDirty(false);void refreshModelBusiness(client);onClose();}});
+ const save=useMutation({
+   gcTime:0,
+   mutationFn:()=>{
+     const payload:ModelDraft={
+       ...draft,
+       tested_draft_id:
+         test.data?.draft_id===draftId
+           ?draftId
+           :undefined,
+     };
+     return model
+       ?settingsService.updateModel(model.id,model.revision,payload)
+       :settingsService.createModel(payload);
+   },
+   onMutate:()=>captureDataEpoch(),
+   onSuccess:(_data,_vars,valid)=>{if(!valid?.())return;setDirty(false);void refreshModelBusiness(client);onClose();},
+ });
  const test=useMutation({gcTime:0,mutationFn:()=>settingsService.testModel(draft,draftId,model?.id)});
  const valid=!!draft.name.trim()&&!!draft.model_name.trim()&&/^https?:\/\//i.test(draft.base_url)&&(draft.key_action!=='replace'||!!draft.api_key?.trim());
  return <section><h3>{model?'编辑模型':'添加模型'}</h3><fieldset disabled={save.isPending}><Field label="名称"><input value={draft.name} onChange={e=>update({name:e.target.value})}/></Field><Field label="提供商"><select value={draft.provider} onChange={e=>{const p=providers.find(p=>p===e.target.value);if(p)update({provider:p});}}>{providers.map(p=><option key={p}>{p}</option>)}</select></Field><Field label="Base URL"><input type="url" value={draft.base_url} onChange={e=>update({base_url:e.target.value})}/></Field><Field label="模型标识"><input value={draft.model_name} onChange={e=>update({model_name:e.target.value})}/></Field><label><input type="checkbox" checked={draft.enabled} onChange={e=>update({enabled:e.target.checked})}/>启用</label><p>密钥：{model?.key_mask??'未配置'}</p><Field label="密钥操作"><select value={draft.key_action} onChange={e=>{const v=e.target.value;if(v==='keep'||v==='replace'||v==='clear')update({key_action:v,api_key:undefined});}}><option value="keep">保留</option><option value="replace">替换</option><option value="clear">清除</option></select></Field>{draft.key_action==='replace'&&<Field label="API Key"><input type="password" autoComplete="off" value={draft.api_key??''} onChange={e=>update({api_key:e.target.value})}/></Field>}</fieldset>
- <Button disabled={!valid||test.isPending||save.isPending} onClick={()=>test.mutate()}>测试连接</Button><Button disabled={!valid||save.isPending} onClick={()=>save.mutate()}>保存</Button><Button disabled={save.isPending} onClick={()=>dirty?setDiscard(true):onClose()}>取消</Button>{test.data?.draft_id===draftId&&<p role="status">{test.data.success?'草稿连接测试成功（尚未保存）：':'草稿连接测试失败：'}{test.data.message}</p>}{dirty&&!test.data&&!test.isPending&&<p>当前配置尚未完成连接测试，修改配置后旧测试结果失效。</p>}{test.isError&&<State kind="error" title={test.error.message}/>} {save.isError&&<State kind="error" title={save.error instanceof ApiError&&save.error.status===409?'配置版本冲突，请取消编辑并重新加载最新配置':save.error.message}/>} {(discard||blocker.state==='blocked')&&<Confirm title="模型配置尚未保存" busy={save.isPending} confirmLabel="放弃修改" onCancel={()=>{setDiscard(false);if(blocker.state==='blocked')blocker.reset();}} onConfirm={()=>{setDirty(false);if(blocker.state==='blocked')blocker.proceed();else onClose();}}>当前修改尚未保存，确定放弃？</Confirm>}</section>;
+ <Button disabled={!valid||test.isPending||save.isPending} onClick={()=>test.mutate()}>测试连接</Button><Button disabled={!valid||save.isPending||test.isPending} onClick={()=>save.mutate()}>{save.isPending?'保存中…':'保存'}</Button><Button disabled={save.isPending} onClick={()=>dirty?setDiscard(true):onClose()}>取消</Button>{test.data?.draft_id===draftId&&<p role="status">{test.data.success?'草稿连接测试成功（尚未保存）：':'草稿连接测试失败：'}{test.data.message}</p>}{dirty&&!test.data&&!test.isPending&&<p>当前配置尚未完成连接测试，修改配置后旧测试结果失效。</p>}{test.isError&&<State kind="error" title={test.error.message}/>} {save.isError&&<State kind="error" title={save.error instanceof ApiError&&save.error.status===409?'配置版本冲突，请取消编辑并重新加载最新配置':save.error.message}/>} {(discard||blocker.state==='blocked')&&<Confirm title="模型配置尚未保存" busy={save.isPending} confirmLabel="放弃修改" onCancel={()=>{setDiscard(false);if(blocker.state==='blocked')blocker.reset();}} onConfirm={()=>{setDirty(false);if(blocker.state==='blocked')blocker.proceed();else onClose();}}>当前修改尚未保存，确定放弃？</Confirm>}</section>;
 }
 function SelectionForm({saved,models}:{saved:ModelSelection;models:ModelConfig[]}){
  const client=useQueryClient();const [draft,setDraft]=useState(saved);

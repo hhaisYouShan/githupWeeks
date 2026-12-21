@@ -1,10 +1,13 @@
 """Model read operations and non-persistent connection tests."""
 
 import asyncio
+import hmac
 import json
 import math
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from functools import wraps
+from secrets import token_bytes
 from time import monotonic, time
 from typing import Any, Literal, TypeVar, cast
 from uuid import UUID, uuid4
@@ -38,6 +41,20 @@ from .providers import AIProvider, ProviderConfig, ProviderError, create_provide
 
 logger = structlog.get_logger(__name__)
 T = TypeVar("T")
+
+
+_CONNECTION_TEST_TTL = 600
+_CONNECTION_TEST_LIMIT = 256
+
+
+@dataclass(frozen=True, slots=True)
+class _ConnectionTestRecord:
+    model_id: UUID | None
+    revision: int | None
+    fingerprint: bytes
+    status: Literal["succeeded", "failed"]
+    tested_at: int
+    expires_at: float
 
 
 async def _finish_mutation(operation: Coroutine[Any, Any, T]) -> T:
@@ -76,10 +93,139 @@ class ModelService:
         self._operation_lock = asyncio.Lock()
         self._retired = False
 
+        self._connection_tests: dict[
+            UUID,
+            _ConnectionTestRecord,
+        ] = {}
+
+        self._connection_fingerprint_key = token_bytes(32)
+
     async def retire(self) -> None:
         self._retired = True
+
         async with self._operation_lock:
-            pass
+            self._connection_tests.clear()
+
+    def _draft_fingerprint(
+        self,
+        draft: ModelDraft,
+        secret_ref: str | None = None,
+    ) -> bytes:
+        """生成仅供当前服务实例匹配草稿的摘要。"""
+
+        payload = {
+            "name": draft.name,
+            "provider": draft.provider,
+            "base_url": str(draft.base_url).rstrip("/"),
+            "model_name": draft.model_name,
+            "enabled": draft.enabled,
+            "parameters": draft.parameters,
+            "key_action": draft.key_action,
+            "secret_ref": (
+                secret_ref
+                if draft.key_action == "keep"
+                else None
+            ),
+            "replacement_key": (
+                draft.api_key.get_secret_value()
+                if draft.key_action == "replace"
+                and draft.api_key is not None
+                else None
+            ),
+        }
+
+        serialized = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+        return hmac.digest(
+            self._connection_fingerprint_key,
+            serialized,
+            "sha256",
+        )
+
+    def _prune_connection_tests(self) -> None:
+        now = monotonic()
+
+        expired = [
+            draft_id
+            for draft_id, record in self._connection_tests.items()
+            if record.expires_at <= now
+        ]
+
+        for draft_id in expired:
+            self._connection_tests.pop(draft_id, None)
+
+    def _remember_connection_test(
+        self,
+        *,
+        draft_id: UUID,
+        model_id: UUID | None,
+        revision: int | None,
+        draft: ModelDraft,
+        secret_ref: str | None,
+        success: bool,
+    ) -> None:
+        self._prune_connection_tests()
+
+        self._connection_tests.pop(draft_id, None)
+
+        while len(self._connection_tests) >= _CONNECTION_TEST_LIMIT:
+            oldest = next(iter(self._connection_tests))
+            self._connection_tests.pop(oldest, None)
+
+        self._connection_tests[draft_id] = _ConnectionTestRecord(
+            model_id=model_id,
+            revision=revision,
+            fingerprint=self._draft_fingerprint(
+                draft,
+                secret_ref,
+            ),
+            status="succeeded" if success else "failed",
+            tested_at=int(time() * 1000),
+            expires_at=monotonic() + _CONNECTION_TEST_TTL,
+        )
+
+    def _matching_connection_test(
+        self,
+        draft: ModelDraft,
+        model_id: UUID | None = None,
+        revision: int | None = None,
+        secret_ref: str | None = None,
+    ) -> _ConnectionTestRecord | None:
+        self._prune_connection_tests()
+
+        if draft.tested_draft_id is None:
+            return None
+
+        record = self._connection_tests.get(
+            draft.tested_draft_id
+        )
+
+        if record is None:
+            return None
+
+        if record.model_id != model_id:
+            return None
+
+        if record.revision != revision:
+            return None
+
+        fingerprint = self._draft_fingerprint(
+            draft,
+            secret_ref,
+        )
+
+        if not hmac.compare_digest(
+            record.fingerprint,
+            fingerprint,
+        ):
+            return None
+
+        return record
 
     async def _key(self, reference: str | None) -> str | None:
         if reference is None:
@@ -225,6 +371,19 @@ class ModelService:
         ):
             raise APIError(422, "VALIDATION_ERROR", "模型地址不得包含凭证、查询参数或片段")
         key = None
+        tested_revision: int | None = None
+        tested_secret_ref: str | None = None
+
+        if body.model_id is not None:
+            async with self.database.transaction() as session:
+                tested_row = await self._find(
+                    session,
+                    body.model_id,
+                )
+
+                tested_revision = tested_row.revision
+                tested_secret_ref = tested_row.secret_ref
+
         if draft.key_action == "replace":
             if draft.api_key is None or not draft.api_key.get_secret_value():
                 raise APIError(422, "VALIDATION_ERROR", "请输入模型密钥")
@@ -232,6 +391,12 @@ class ModelService:
         elif draft.key_action == "keep" and body.model_id is not None:
             async with self.database.transaction() as session:
                 row = await self._find(session, body.model_id)
+                if row.revision != tested_revision:
+                    raise APIError(
+                        409,
+                        "REVISION_CONFLICT",
+                        "模型配置已变更，请重新测试",
+                    )
                 if row.provider != draft.provider or row.base_url.rstrip("/") != str(
                     draft.base_url
                 ).rstrip("/"):
@@ -264,6 +429,16 @@ class ModelService:
         except ProviderError as exc:
             error = exc.code
             message = str(exc)
+
+        self._remember_connection_test(
+            draft_id=body.draft_id,
+            model_id=body.model_id,
+            revision=tested_revision,
+            draft=draft,
+            secret_ref=tested_secret_ref,
+            success=error is None,
+        )
+
         return ConnectionResult(
             draft_id=body.draft_id,
             success=error is None,
@@ -385,6 +560,11 @@ class ModelService:
                 if reference and draft.api_key:
                     await self._write_key(reference, draft.api_key.get_secret_value())
                 now = int(time() * 1000)
+
+                tested = self._matching_connection_test(
+                    draft,
+                )
+
                 row = AiModelConfigs(
                     id=str(model_id),
                     name=draft.name,
@@ -395,8 +575,16 @@ class ModelService:
                     enabled=int(draft.enabled),
                     parameters_json=json.dumps(draft.parameters),
                     revision=0,
-                    connection_status="untested",
-                    tested_at=None,
+                    connection_status=(
+                        tested.status
+                        if tested is not None
+                        else "untested"
+                    ),
+                    tested_at=(
+                        tested.tested_at
+                        if tested is not None
+                        else None
+                    ),
                     created_at=now,
                     updated_at=now,
                 )
@@ -445,6 +633,12 @@ class ModelService:
                     )
                 ):
                     raise APIError(422, "VALIDATION_ERROR", "修改服务地址或类型时须重新指定密钥")
+                tested = self._matching_connection_test(
+                    draft,
+                    model_id=model_id,
+                    revision=row.revision,
+                    secret_ref=row.secret_ref,
+                )
                 if new_ref:
                     if draft.api_key is None or not draft.api_key.get_secret_value():
                         raise APIError(422, "VALIDATION_ERROR", "请输入模型密钥")
@@ -466,7 +660,11 @@ class ModelService:
                 row.enabled = int(draft.enabled)
                 row.parameters_json = json.dumps(draft.parameters)
                 row.revision += 1
-                if connection_changed:
+                if tested is not None:
+                    row.connection_status = tested.status
+                    row.tested_at = tested.tested_at
+
+                elif connection_changed:
                     row.connection_status = "untested"
                     row.tested_at = None
                 row.updated_at = int(time() * 1000)

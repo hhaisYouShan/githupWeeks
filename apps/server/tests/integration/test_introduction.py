@@ -456,3 +456,88 @@ async def test_unavailable_model_waiting_reason(
         )
 
         assert reasons == {"MODEL_UNAVAILABLE": 1}
+
+
+async def test_introduction_revision_changes_after_regeneration(
+    db,
+    tmp_path,
+    monkeypatch,
+):
+    updated = INTRO.replace("写作者", "文档作者")
+
+    generate = AsyncMock(
+        side_effect=[INTRO, updated],
+    )
+
+    monkeypatch.setattr(
+        HTTPProvider,
+        "generate",
+        generate,
+    )
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(
+        app,
+        base_url="http://localhost",
+    ) as client:
+        created = client.post(
+            "/api/v1/settings/models",
+            json=MODEL,
+        )
+
+        assert created.status_code == 201
+
+        wait_for_task(client, AUTO)
+
+        before = client.get(
+            "/api/v1/collection/overview",
+        )
+
+        assert before.status_code == 200
+
+        first = before.json()["data"]
+
+        assert first["introduction_revision"] > 0
+
+        response = client.post(
+            REGENERATE,
+            json={
+                "idempotency_key": str(new_id()),
+            },
+        )
+
+        assert response.status_code == 202, response.text
+
+        task_id = response.json()["data"]["task_id"]
+
+        wait_for_task(client, task_id)
+
+        after = client.get(
+            "/api/v1/collection/overview",
+        )
+
+        assert after.status_code == 200
+
+        second = after.json()["data"]
+
+        assert (
+            second["introductions"]
+            == first["introductions"]
+        )
+
+        assert (
+            second["introduction_revision"]
+            > first["introduction_revision"]
+        )
+
+        assert generate.await_count == 2
+
+        async with db.transaction() as session:
+            saved = await session.get(
+                RepositoryIntroductions,
+                RID,
+            )
+
+            assert saved is not None
+            assert saved.content == updated

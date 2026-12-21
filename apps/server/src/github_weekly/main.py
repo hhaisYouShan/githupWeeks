@@ -104,6 +104,7 @@ def start_workers(
     )
 
     app.state.chat = chat
+    app.state.models = models
 
     try:
         workers.append(

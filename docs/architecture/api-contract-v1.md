@@ -374,6 +374,7 @@ manual_collection:ActionGate
 retry_remaining:int
 metadata:WorkCounts
 introductions:WorkCounts
+introduction_revision:int=0
 introduction_waiting_reasons:Record<string, number>
 ```
 
@@ -434,6 +435,18 @@ introduction_waiting_reasons: Record<string, number>
 
 介绍生成期间 README 更新时，保留成功生成的内容和实际使用的
 来源哈希，查询层根据最新来源哈希展示待更新状态。
+
+### 中文介绍内容刷新
+
+CollectionOverview 新增 introduction_revision，整数类型。
+
+该字段取最近一次中文介绍生成成功事件 ID，
+不存在成功事件时返回 0。
+
+前端同时比较任务统计及 introduction_revision，
+识别任务数量未变化但中文介绍重新生成成功的情况。
+
+该版本标识与系统 data_epoch 配合使用。
 
 ### TaskAccepted
 
@@ -588,6 +601,7 @@ enabled:bool=True
 parameters:dict[str,JsonValue]=Field(default_factory=dict)
 key_action:Literal['keep','replace','clear']='keep'
 api_key:SecretStr|null=None
+tested_draft_id:UUID|null=None
 ```
 
 ### ModelUpdate
@@ -604,6 +618,29 @@ draft_id:UUID
 model_id:UUID|null=None
 draft:ModelDraft
 ```
+
+### 模型连接测试结果关联
+
+ModelDraft 新增可选字段 tested_draft_id（UUID）。
+
+客户端完成模型草稿连接测试后，
+可以在保存相同配置时提交对应的 draft_id。
+
+服务端验证测试结果与模型 ID、配置版本、连接参数、
+凭证操作及模型配置是否一致。
+
+临时测试结果有效期为 600 秒，
+最多保留 256 条记录。
+
+配置变化、测试结果过期、跨模型使用及服务重启后，
+未保存的临时结果失效。
+
+正式保存成功后，connection_status 和 tested_at
+通过模型配置表持久化。
+
+未测试的新模型保持 untested。
+已测试成功的模型保存为 succeeded。
+已测试失败的模型保存为 failed。
 
 ### ModelSelection
 
