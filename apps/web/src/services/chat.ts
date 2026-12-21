@@ -1,4 +1,4 @@
-import {request} from './http';
+import {request,captureDataEpoch} from './http';
 import type {Session,Page,CursorPage,Message,Generation,ModelConfig,Deleted,EventData} from './contracts';
 const session=(id:string)=>'/sessions/'+encodeURIComponent(id);
 const generation=(id:string)=>'/generations/'+encodeURIComponent(id);
@@ -17,20 +17,23 @@ export const chatService={
  models:(signal?:AbortSignal)=>request<ModelConfig[]>('/settings/models',{signal}),
 };
 export function subscribeGeneration(id:string,onEvent:(kind:string,data:EventData)=>void,onError:()=>void){
+ const validEpoch=captureDataEpoch();
  const source=new EventSource('/api/v1'+generation(id)+'/events');
  let closed=false;
  const close=()=>{if(closed)return;closed=true;source.onerror=null;source.close();};
  for(const kind of ['snapshot','delta','status','terminal','reset','heartbeat']){
   source.addEventListener(kind,(event:MessageEvent<string>)=>{
    if(closed)return;
+   if(!validEpoch()){close();return;}
    try{
     const data:EventData=JSON.parse(event.data);
+    if(!validEpoch(data.data_epoch)){close();return;}
     if(data.generation_id!==null && data.generation_id!==id)return;
     if(kind==='terminal'||(kind==='reset'&&data.status==='deleted'))close();
     onEvent(kind,data);
    }catch{onError();}
   });
  }
- source.onerror=()=>{if(!closed)onError();};
+ source.onerror=()=>{if(!validEpoch()){close();return;}if(!closed)onError();};
  return close;
 }
