@@ -1,7 +1,7 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {Link} from 'react-router-dom';
 import type {Repository} from '../../services/contracts';
-import {ApiError} from '../../services/http';
+import {ApiError,captureDataEpoch} from '../../services/http';
 import {weeklyService} from '../../services/weekly';
 import {Button} from '../../shared/WeeklyUI';
 import {beijingTime} from '../weekly/board';
@@ -13,10 +13,11 @@ export default function ProjectIntroduction({repository, compact=false}:{
   const client=useQueryClient();
   const generate=useMutation({
     mutationFn:()=>weeklyService.regenerateIntroduction(repository.id),
-    onSettled:()=>Promise.all([
+    onMutate:()=>captureDataEpoch(),
+    onSettled:(_data,_error,_vars,valid)=>valid?.()?Promise.all([
       client.invalidateQueries({queryKey:['project']}),
       client.invalidateQueries({queryKey:['repositories']}),
-    ]),
+    ]):undefined,
   });
   const {content,generated_at,generation_status,active_task_id,stale,error_code}=repository.introduction;
   const busy=generate.isPending || !!active_task_id;

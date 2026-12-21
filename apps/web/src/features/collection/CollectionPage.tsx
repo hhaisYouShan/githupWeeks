@@ -2,9 +2,10 @@ import { label, Status } from './presentation';
 import { beijingTime } from '../weekly/board';
 import { Progress } from './presentation';
 import { periodStatus } from '../weekly/board';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ApiError, captureDataEpoch } from '../../services/http';
 import { collectionService } from '../../services/collection';
 import type { TaskStatus, TaskType } from '../../services/contracts';
 import { Button, State, Confirm, Pagination } from '../../shared/WeeklyUI';
@@ -22,10 +23,13 @@ const types: TaskType[] = [
 export default function CollectionPage() {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+  const requestedPage = Number(params.get('page') ?? '1');
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const status = statuses.find((s) => s === params.get('status'));
   const type = types.find((t) => t === params.get('type'));
   const [confirm, setConfirm] = useState(false);
+  const confirmedTask = useRef<string | undefined>(undefined);
+  const lock = useRef(false);
   const overview = useQuery({
     queryKey: ['collection', 'overview'],
     queryFn: ({ signal }) => collectionService.overview(signal),
@@ -37,15 +41,25 @@ export default function CollectionPage() {
     refetchInterval: 5000,
   });
   const action = useMutation({
-    mutationFn: async (kind: 'run' | 'metadata' | 'introductions') =>
-      kind === 'run'
-        ? collectionService.run(crypto.randomUUID(), overview.data?.active_collection?.id)
-        : collectionService.retryBatch(kind, crypto.randomUUID()),
-    onSuccess: () => {
+    mutationFn: async (op: { kind: 'run' | 'metadata' | 'introductions'; key: string; task?: string }) =>
+      op.kind === 'run' ? collectionService.run(op.key, op.task) : collectionService.retryBatch(op.kind, op.key),
+    onMutate: () => captureDataEpoch(),
+    onSettled: () => { lock.current = false; },
+    onSuccess: (_data, _op, valid) => {
+      if (!valid?.()) return;
       setConfirm(false);
       void client.invalidateQueries({ queryKey: ['collection'] });
     },
   });
+  function submit(kind: 'run' | 'metadata' | 'introductions') {
+    if (lock.current || action.isPending) return;
+    const task = kind === 'run' ? overview.data?.active_collection?.id : undefined;
+    const previous = action.variables;
+    const key = action.error instanceof ApiError && action.error.status === 0 &&
+      previous?.kind === kind && previous.task === task ? previous.key : crypto.randomUUID();
+    lock.current = true;
+    action.mutate({ kind, key, task });
+  }
   const data = overview.data;
   return (
     <>
@@ -71,6 +85,10 @@ export default function CollectionPage() {
                 <strong>{data.retry_remaining} 次</strong>
               </div>
               <div>
+                <small>下次重试</small>
+                <strong>{beijingTime(data.current_period?.next_retry_at ?? null)}</strong>
+              </div>
+              <div>
                 <small>当前任务</small>
                 <strong>{data.active_collection ? label(data.active_collection.status) : '无'}</strong>
               </div>
@@ -79,8 +97,8 @@ export default function CollectionPage() {
                   disabled={!data.manual_collection.allowed || action.isPending}
                   onClick={() =>
                     data.manual_collection.confirmation_required || data.active_collection
-                      ? setConfirm(true)
-                      : action.mutate('run')
+                      ? (confirmedTask.current = data.active_collection?.id, setConfirm(true))
+                      : submit('run')
                   }
                 >
                   手动采集
@@ -93,7 +111,7 @@ export default function CollectionPage() {
                 <Progress title="项目资料" counts={data.metadata} />
                 <Button
                   disabled={!(data.metadata.failed || data.metadata.partial) || action.isPending}
-                  onClick={() => action.mutate('metadata')}
+                  onClick={() => submit('metadata')}
                 >
                   重试失败资料
                 </Button>
@@ -102,7 +120,7 @@ export default function CollectionPage() {
                 <Progress title="中文介绍" counts={data.introductions} />
                 <Button
                   disabled={!data.introductions.failed || action.isPending}
-                  onClick={() => action.mutate('introductions')}
+                  onClick={() => submit('introductions')}
                 >
                   重试失败介绍
                 </Button>
@@ -118,7 +136,14 @@ export default function CollectionPage() {
           title="确认手动采集"
           busy={action.isPending}
           onCancel={() => setConfirm(false)}
-          onConfirm={() => action.mutate('run')}
+          onConfirm={() => {
+            if (!overview.isSuccess || !overview.data.manual_collection.allowed || action.isPending) {
+              setConfirm(false);
+              return;
+            }
+            if (confirmedTask.current !== overview.data.active_collection?.id) { setConfirm(false); return; }
+            submit('run');
+          }}
         >
           确认启动采集；如有在途任务，将请求服务端安全替换。
         </Confirm>

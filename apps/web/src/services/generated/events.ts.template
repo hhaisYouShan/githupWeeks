@@ -9,15 +9,23 @@ export function subscribeEvents(generationId: string | null,
   const url = generationId === null ? '/api/v1/events'
     : '/api/v1/generations/' + encodeURIComponent(generationId) + '/events';
   const source = new EventSource(url);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    source.onerror = null;
+    source.close();
+  };
   const kinds: EventKind[] = ['snapshot', 'delta', 'status', 'terminal', 'reset', 'heartbeat'];
   for (const kind of kinds) {
     source.addEventListener(kind, (event: MessageEvent<string>) => {
+      if (closed) return;
       try {
         onEvent(kind, JSON.parse(event.data) as EventData);
-        if (kind === 'terminal' && generationId !== null) source.close();
       } catch (error) { onError(error); }
+      finally { if (kind === 'terminal' && generationId !== null) close(); }
     });
   }
-  source.onerror = onError;
-  return () => source.close();
+  source.onerror = (error) => { if (!closed) onError(error); };
+  return close;
 }

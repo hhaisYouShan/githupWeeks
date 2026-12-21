@@ -3,6 +3,7 @@ import {useQuery} from '@tanstack/react-query';
 import {settingsService} from '../../services/settings';
 import {Button,State} from '../../shared/WeeklyUI';
 import {beijingTime} from '../weekly/board';
+import DatabaseSettingsPage from './DatabaseSettingsPage';
 import GeneralSettingsPage from './GeneralSettingsPage';
 import GithubSettingsPage from './GithubSettingsPage';
 import ModelSettingsPage from './ModelSettingsPage';
@@ -37,15 +38,16 @@ function CollectionRules(){
   </section>;
 }
 
-const tabs=[['general','常规设置'],['github','GitHub 配置'],['models','AI 模型'],['collection','采集规则']] as const;
+const tabs=[['general','常规设置'],['github','GitHub 配置'],['models','AI 模型'],['collection','采集规则'],['database','数据管理']] as const;
 export default function SettingsPage(){
   const [params,setParams]=useSearchParams();
-  const tab=params.get('tab')??'general';
+  const requestedTab=params.get('tab');
+  const tab=tabs.find(([id])=>id===requestedTab)?.[0]??'general';
   return <>
     <h1>系统设置</h1>
     <nav className="gw-tabs" aria-label="设置分类">
       {tabs.map(([id,label])=><Button key={id} aria-pressed={tab===id} onClick={()=>setParams({tab:id})}>{label}</Button>)}
     </nav>
-    <div className={'preferences '+tab}>{tab==='github'?<GithubSettingsPage/>:tab==='models'?<ModelSettingsPage/>:tab==='collection'?<CollectionRules/>:<GeneralSettingsPage/>}</div>
+    <div className={'preferences '+tab}>{tab==='github'?<GithubSettingsPage/>:tab==='models'?<ModelSettingsPage/>:tab==='database'?<DatabaseSettingsPage/>:tab==='collection'?<CollectionRules/>:<GeneralSettingsPage/>}</div>
   </>;
 }
