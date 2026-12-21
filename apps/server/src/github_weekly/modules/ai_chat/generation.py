@@ -294,6 +294,12 @@ class ChatService:
             return True
 
     async def get(self, generation_id: UUID, *, stop: bool = False) -> Generation:
+        async with self._admission:
+            if not self._accepting:
+                raise APIError(503, "MAINTENANCE_MODE", "AI 服务正在停止")
+            return await self._get(generation_id, stop=stop)
+
+    async def _get(self, generation_id: UUID, *, stop: bool = False) -> Generation:
         gid = str(generation_id)
         async with self.database.transaction(immediate=stop) as db:
             row = await db.get(ChatGenerations, gid)
@@ -309,6 +315,12 @@ class ChatService:
         return result
 
     async def delete(self, session_id: UUID) -> Deleted:
+        async with self._admission:
+            if not self._accepting:
+                raise APIError(503, "MAINTENANCE_MODE", "AI 服务正在停止")
+            return await self._delete(session_id)
+
+    async def _delete(self, session_id: UUID) -> Deleted:
         async with self.database.transaction(immediate=True) as db:
             session = await SessionService.find(db, session_id)
             gid = await SessionService.active(db, session.id)
@@ -333,6 +345,9 @@ class ChatService:
             job.cancel()
             await asyncio.gather(job, return_exceptions=True)
         return Deleted(id=session_id, deleted=True)
+
+    def close_admission(self) -> None:
+        self._accepting = False
 
     async def drain(self, timeout: float = 30.0) -> None:
         """Close admission, wait for active jobs, then persist interrupted states."""
