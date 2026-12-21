@@ -5,6 +5,7 @@ import AssistantPanel from '../assistant/AssistantPanel';
 import ProjectIntroduction from './ProjectIntroduction';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { captureDataEpoch } from '../../services/http';
 import { weeklyService } from '../../services/weekly';
 import type { Detail } from '../../services/contracts';
 import { Button, RepositoryAvatar, State } from '../../shared/WeeklyUI';
@@ -52,7 +53,8 @@ function ProjectReadme({ repository, readme }: Detail) {
   const client = useQueryClient();
   const refresh = useMutation({
     mutationFn: () => weeklyService.refreshReadme(repository.id),
-    onSettled: () => client.invalidateQueries({ queryKey: ['project'] }),
+    onMutate: () => captureDataEpoch(),
+    onSettled: (_data, _error, _vars, valid) => valid?.() ? client.invalidateQueries({ queryKey: ['project'] }) : undefined,
   });
   const { markdown, fetch_status, active_task_id, manual_refresh_active } = readme;
   const state = active_task_id
@@ -158,11 +160,12 @@ export default function ProjectPage() {
   });
   const favorite = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => weeklyService.favorite(id, enabled),
-    onSettled: () =>
-      Promise.all([
+    onMutate: () => captureDataEpoch(),
+    onSettled: (_data, _error, _vars, valid) =>
+      valid?.() ? Promise.all([
         client.invalidateQueries({ queryKey: ['project'] }),
         client.invalidateQueries({ queryKey: ['repositories'] }),
-      ]),
+      ]) : undefined,
   });
   const { hash, state: navigationState } = useLocation();
   const candidate = navigationState?.returnTo;
