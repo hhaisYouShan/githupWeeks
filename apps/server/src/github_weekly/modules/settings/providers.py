@@ -105,6 +105,8 @@ class HTTPProvider:
                     result = choice["message"]["content"]
                 if not isinstance(result, str):
                     raise ValueError()
+                if not result.strip():
+                    raise ProviderError("INCOMPLETE_RESPONSE", "模型输出为空")
                 return result
         except (httpx.TimeoutException, TimeoutError):
             raise ProviderError("UPSTREAM_UNAVAILABLE", "模型请求超时") from None
@@ -121,6 +123,7 @@ class HTTPProvider:
                     "POST", self._url(), json=self._payload(messages, True)
                 ) as response:
                     self._check(response)
+                    finished = False
                     async for line in response.aiter_lines():
                         if not line:
                             continue
@@ -140,6 +143,8 @@ class HTTPProvider:
                         elif line.startswith("data:"):
                             payload = line[5:].strip()
                             if payload == "[DONE]":
+                                if not finished:
+                                    raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
                                 return
                             data = json.loads(payload)
                             if not isinstance(data, dict) or data.get("error"):
@@ -151,6 +156,8 @@ class HTTPProvider:
                                     raise ValueError()
                                 if content:
                                     yield content
+                                if choices[0].get("finish_reason") == "stop":
+                                    finished = True
                                 if choices[0].get("finish_reason") not in (None, "stop"):
                                     raise ProviderError("INCOMPLETE_RESPONSE", "模型输出未完成")
                     raise ProviderError("UPSTREAM_UNAVAILABLE", "模型流意外中断")
