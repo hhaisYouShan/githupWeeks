@@ -23,6 +23,9 @@ from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
 from github_weekly.bootstrap.request_gate import RequestGate, RestoreGateMiddleware
+from github_weekly.bootstrap.upload_gate import (
+    RestoreUploadLimitMiddleware,
+)
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.initialize import initialize_database
 from github_weekly.infrastructure.database.restore_storage import RestoreStorage
@@ -73,26 +76,77 @@ async def collection_loop(app: FastAPI, database: Database) -> None:
         await asyncio.sleep(0.5)
 
 
-def start_workers(app: FastAPI, database: Database) -> list[asyncio.Task[None]]:
+def start_workers(
+    app: FastAPI,
+    database: Database,
+) -> list[asyncio.Task[None]]:
+    """先完成服务构造，再启动后台任务。"""
+
     workers: list[asyncio.Task[None]] = []
-    app.state.runtime.ready = True
-    workers.append(asyncio.create_task(collection_loop(app, database)))
-    models = ModelService(database, app.state.secrets)
-    app.state.chat = generation.ChatService(database, models)
-    workers.append(
-        asyncio.create_task(
-            introductions.worker(database, models, app.state.runtime)
-        )
+
+    runtime = app.state.runtime
+    runtime.ready = False
+
+    # 服务构造失败时不得启动任何 Worker。
+    models = ModelService(
+        database,
+        app.state.secrets,
     )
-    settings = SettingsService(database, app.state.secrets)
-    for manual in (False, True):
+
+    chat = generation.ChatService(
+        database,
+        models,
+    )
+
+    settings = SettingsService(
+        database,
+        app.state.secrets,
+    )
+
+    app.state.chat = chat
+
+    try:
         workers.append(
             asyncio.create_task(
-                enrichment.worker(
-                    database, settings, app.state.runtime, manual=manual
+                collection_loop(app, database)
+            )
+        )
+
+        workers.append(
+            asyncio.create_task(
+                introductions.worker(
+                    database,
+                    models,
+                    runtime,
                 )
             )
         )
+
+        for manual in (False, True):
+            workers.append(
+                asyncio.create_task(
+                    enrichment.worker(
+                        database,
+                        settings,
+                        runtime,
+                        manual=manual,
+                    )
+                )
+            )
+
+    except BaseException:
+        runtime.ready = False
+        chat.close_admission()
+
+        for worker in workers:
+            worker.cancel()
+
+        raise
+
+    # 同步函数执行期间没有 await，
+    # 新任务正常情况下尚未进入业务循环。
+    runtime.ready = True
+
     return workers
 
 
@@ -163,7 +217,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         error_type=type(exc).__name__,
                     )
                 else:
-                    workers.extend(start_workers(app, database))
+                    try:
+                        workers.extend(
+                            start_workers(app, database)
+                        )
+                    except Exception as exc:
+                        app.state.runtime.enter_maintenance(
+                            "DATABASE_RECOVERY_REQUIRED"
+                        )
+                        logger.error(
+                            "system.worker_start_failed",
+                            module="system",
+                            error_type=type(exc).__name__,
+                        )
             yield
         finally:
             app.state.runtime.ready = False
@@ -188,6 +254,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.start_workers = start_workers
     app.state.data_root = root
     app.add_middleware(RequestMiddleware)
+    app.add_middleware(RestoreUploadLimitMiddleware)
     app.add_middleware(RestoreGateMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     app.include_router(router)

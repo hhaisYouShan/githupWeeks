@@ -18,8 +18,10 @@ from starlette.responses import Response
 from sqlalchemy import text
 
 from github_weekly.bootstrap.restore_service import restore_database
+from github_weekly.bootstrap.upload_gate import (
+    MAX_ARCHIVE_BYTES,
+)
 from github_weekly.infrastructure.database.backup_validation import (
-    MAX_DATABASE_BYTES,
     validate_archive,
 )
 from github_weekly.infrastructure.database.verification import SCHEMA_REVISION
@@ -58,6 +60,7 @@ router = APIRouter(
         400: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         429: {"model": ErrorResponse},
         500: {"model": ErrorResponse},
@@ -162,11 +165,6 @@ async def export_backup(request: Request) -> FileResponse:
         if isinstance(exc, Exception):
             raise APIError(500, "STORAGE_FAILURE", "备份生成或完整性校验失败") from None
         raise
-
-
-MAX_ARCHIVE_BYTES = (
-    MAX_DATABASE_BYTES + 64 * 1024**2
-)
 
 
 async def _save_restore_upload(
