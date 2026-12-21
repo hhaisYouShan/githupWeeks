@@ -26,17 +26,26 @@ export default function App() {
     retry: false,
   });
   const epoch = useRef<string | null>(null);
-  useEffect(() => {
-    const next = status.data?.data_epoch;
-    if (!next) return;
-    if (epoch.current && epoch.current !== next) {
-      void client
-        .cancelQueries({ predicate: (q) => q.queryKey[0] !== 'system-status' })
-        .then(() => client.resetQueries({ predicate: (q) => q.queryKey[0] !== 'system-status' }));
-    }
-    epoch.current = next;
-  }, [status.data?.data_epoch, client]);
+  const [acceptedEpoch, setAcceptedEpoch] = useState<string | null>(null);
+  const nextEpoch = status.data?.data_epoch ?? null;
   const state = status.data?.data;
+  const available = status.isSuccess && !!state?.ready && !state.maintenance_mode;
+  const businessReady = available && acceptedEpoch === nextEpoch;
+  useEffect(() => {
+    let active = true;
+    const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== 'system-status' };
+    if (!available) {
+      void client.cancelQueries(filter);
+    } else if (epoch.current !== nextEpoch) {
+      void client.cancelQueries(filter).then(() => {
+        if (!active) return;
+        client.removeQueries(filter);
+        epoch.current = nextEpoch;
+        setAcceptedEpoch(nextEpoch);
+      });
+    }
+    return () => { active = false; };
+  }, [available, nextEpoch, client]);
   const weekly = location.pathname === '/' || location.pathname.startsWith('/weekly/');
   const links = [
     ['/', '每周榜单', 'board'],
@@ -128,7 +137,7 @@ export default function App() {
               ))}
             </nav>
             <h3>按周浏览</h3>
-            <ArchiveList compact />
+            {businessReady && <ArchiveList compact />}
           </aside>
         )}
         <main ref={main} className={weekly ? 'gw-weekly' : ''}>
@@ -145,6 +154,8 @@ export default function App() {
               />
             ) : !state?.ready ? (
               <State kind="loading" title="系统尚未就绪" retry={() => void status.refetch()} />
+            ) : !businessReady ? (
+              <State kind="loading" title="正在同步系统数据" />
             ) : (
               <Routes>
                 <Route path="/" element={<RepositoryList mode="weekly" />} />
