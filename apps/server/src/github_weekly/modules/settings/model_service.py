@@ -422,6 +422,13 @@ class ModelService:
                 if draft.key_action != "keep":
                     old_ref = row.secret_ref
                     row.secret_ref = str(new_ref) if new_ref else None
+                connection_changed = (
+                    draft.key_action != "keep"
+                    or row.provider != draft.provider
+                    or row.base_url.rstrip("/") != str(draft.base_url).rstrip("/")
+                    or row.model_name != draft.model_name
+                    or json.loads(row.parameters_json) != draft.parameters
+                )
                 row.name = draft.name
                 row.provider = draft.provider
                 row.base_url = str(draft.base_url)
@@ -429,9 +436,15 @@ class ModelService:
                 row.enabled = int(draft.enabled)
                 row.parameters_json = json.dumps(draft.parameters)
                 row.revision += 1
-                row.connection_status = "untested"
-                row.tested_at = None
+                if connection_changed:
+                    row.connection_status = "untested"
+                    row.tested_at = None
                 row.updated_at = int(time() * 1000)
+                await session.flush()
+                if draft.enabled and selection.default_chat_model_id is None:
+                    await self._save_selection(
+                        session, selection.model_copy(update={"default_chat_model_id": model_id})
+                    )
                 result = await self._view(session, row)
         except BaseException:
             if new_ref:
