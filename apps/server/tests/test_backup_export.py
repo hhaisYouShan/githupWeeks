@@ -1,4 +1,5 @@
 import json
+import pytest
 import sqlite3
 from contextlib import closing
 from hashlib import sha256
@@ -45,3 +46,34 @@ def test_export_preserves_committed_wal_data_and_removes_references(tmp_path):
             value = copy.execute("SELECT value_json FROM app_settings").fetchone()[0]
             assert json.loads(value) == {"other": True}
             assert copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+@pytest.mark.asyncio
+async def test_export_response_cleans_on_send_failure(tmp_path):
+    import tempfile
+
+    import pytest
+
+    from github_weekly.api.backup import ExportResponse
+
+    temporary = tempfile.TemporaryDirectory(dir=tmp_path)
+    from pathlib import Path
+
+    directory = Path(temporary.name)
+    archive = directory / "backup.zip"
+    archive.write_bytes(b"test")
+    response = ExportResponse(archive, temporary)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        raise OSError("simulated disconnect")
+
+    with pytest.raises(OSError):
+        await response(
+            {"type": "http", "method": "GET", "headers": [], "extensions": {}},
+            receive,
+            send,
+        )
+    assert not directory.exists()
