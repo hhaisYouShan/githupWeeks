@@ -3,8 +3,9 @@
 import asyncio
 import json
 import math
+from collections.abc import Coroutine
 from time import monotonic, time
-from typing import cast
+from typing import Any, TypeVar, cast
 from uuid import UUID, uuid4
 
 import structlog
@@ -35,6 +36,25 @@ from github_weekly.infrastructure.security.secrets import SecretStore
 from .providers import AIProvider, ProviderConfig, ProviderError, create_provider
 
 logger = structlog.get_logger(__name__)
+T = TypeVar("T")
+
+
+async def _finish_mutation(operation: Coroutine[Any, Any, T]) -> T:
+    """Finish DB/Keyring mutation before propagating caller cancellation."""
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()
+        raise
 
 
 class ModelService:
@@ -291,6 +311,9 @@ class ModelService:
             return await self._save_selection(session, body)
 
     async def create_model(self, draft: ModelDraft) -> ModelConfig:
+        return await _finish_mutation(self._create_model(draft))
+
+    async def _create_model(self, draft: ModelDraft) -> ModelConfig:
         self._validate_draft(draft)
         model_id = uuid4()
         reference = uuid4() if draft.key_action == "replace" else None
@@ -331,6 +354,9 @@ class ModelService:
             raise
 
     async def update_model(self, model_id: UUID, body: ModelUpdate) -> ModelConfig:
+        return await _finish_mutation(self._update_model(model_id, body))
+
+    async def _update_model(self, model_id: UUID, body: ModelUpdate) -> ModelConfig:
         draft = body.draft
         self._validate_draft(draft)
         new_ref = uuid4() if draft.key_action == "replace" else None
@@ -384,6 +410,9 @@ class ModelService:
         return result
 
     async def delete_model(self, model_id: UUID, body: ModelDelete) -> Deleted:
+        return await _finish_mutation(self._delete_model(model_id, body))
+
+    async def _delete_model(self, model_id: UUID, body: ModelDelete) -> Deleted:
         async with self.database.transaction(immediate=True) as session:
             row = await self._find(session, model_id)
             if row.revision != body.revision:
