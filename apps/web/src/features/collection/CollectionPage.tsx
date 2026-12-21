@@ -6,6 +6,7 @@ import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, captureDataEpoch } from '../../services/http';
+import { settingsService } from '../../services/settings';
 import { collectionService } from '../../services/collection';
 import type { TaskStatus, TaskType } from '../../services/contracts';
 import { Button, State, Confirm, Pagination } from '../../shared/WeeklyUI';
@@ -35,6 +36,8 @@ export default function CollectionPage() {
     queryFn: ({ signal }) => collectionService.overview(signal),
     refetchInterval: 5000,
   });
+  const selection = useQuery({queryKey:['settings','selection'],queryFn:({signal})=>settingsService.selection(signal),refetchInterval:5000});
+  const models = useQuery({queryKey:['models'],queryFn:({signal})=>settingsService.models(signal),refetchInterval:5000});
   const tasks = useQuery({
     queryKey: ['collection', 'tasks', page, type, status],
     queryFn: ({ signal }) => collectionService.tasks(page, type, status, signal),
@@ -61,6 +64,9 @@ export default function CollectionPage() {
     action.mutate({ kind, key, task });
   }
   const data = overview.data;
+  const configured = selection.isSuccess && models.isSuccess;
+  const effectiveModel = selection.data?.introduction_model_id ?? selection.data?.default_chat_model_id;
+  const missingModel = configured && !models.data.some(m=>m.enabled && m.id===effectiveModel);
   return (
     <>
       <h1>采集管理</h1>
@@ -118,6 +124,8 @@ export default function CollectionPage() {
               </section>
               <section>
                 <Progress title="中文介绍" counts={data.introductions} />
+                {missingModel && <p role="status">当前未配置可用的介绍生成模型。<Link to="/settings?tab=models">配置 AI 模型</Link></p>}
+                {data.introductions.queued > 0 && <p>等待任务 {data.introductions.queued} 个。服务端暂未返回具体等待原因。</p>}
                 <Button
                   disabled={!data.introductions.failed || action.isPending}
                   onClick={() => submit('introductions')}
