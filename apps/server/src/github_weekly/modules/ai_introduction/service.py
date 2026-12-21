@@ -229,8 +229,11 @@ async def run_one(db: Database, models: ModelService) -> bool:
     return True
 
 
-async def worker(db: Database, models: ModelService, runtime: Runtime) -> None:
-    while runtime.ready:
+async def worker(
+    db: Database, models: ModelService, runtime: Runtime,
+    stop: asyncio.Event | None = None,
+) -> None:
+    while runtime.ready and not (stop and stop.is_set()):
         try:
             if await run_one(db, models):
                 continue
@@ -243,4 +246,10 @@ async def worker(db: Database, models: ModelService, runtime: Runtime) -> None:
             )
             async with db.transaction(immediate=True) as session:
                 await recover(session, utc_ms())
-        await asyncio.sleep(1)
+        if stop is None:
+            await asyncio.sleep(1)
+        else:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+            except TimeoutError:
+                pass
