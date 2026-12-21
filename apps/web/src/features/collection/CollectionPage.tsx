@@ -22,7 +22,8 @@ const types: TaskType[] = [
 export default function CollectionPage() {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+  const requestedPage = Number(params.get('page') ?? '1');
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const status = statuses.find((s) => s === params.get('status'));
   const type = types.find((t) => t === params.get('type'));
   const [confirm, setConfirm] = useState(false);
@@ -69,6 +70,10 @@ export default function CollectionPage() {
               <div>
                 <small>剩余重试</small>
                 <strong>{data.retry_remaining} 次</strong>
+              </div>
+              <div>
+                <small>下次重试</small>
+                <strong>{beijingTime(data.current_period?.next_retry_at ?? null)}</strong>
               </div>
               <div>
                 <small>当前任务</small>
@@ -118,7 +123,13 @@ export default function CollectionPage() {
           title="确认手动采集"
           busy={action.isPending}
           onCancel={() => setConfirm(false)}
-          onConfirm={() => action.mutate('run')}
+          onConfirm={() => {
+            if (!overview.isSuccess || !overview.data.manual_collection.allowed || action.isPending) {
+              setConfirm(false);
+              return;
+            }
+            action.mutate('run');
+          }}
         >
           确认启动采集；如有在途任务，将请求服务端安全替换。
         </Confirm>
