@@ -22,7 +22,7 @@ export default function App() {
   const status = useQuery({
     queryKey: ['system-status'],
     queryFn: ({ signal }) => systemService.status(signal),
-    refetchInterval: 15000,
+    refetchInterval: ({ state: queryState }) => queryState.data?.data.maintenance_mode ? 1000 : 5000,
     retry: false,
   });
   const [acceptedEpoch, setAcceptedEpoch] = useState<string | null | undefined>(undefined);
@@ -147,10 +147,12 @@ export default function App() {
               <State kind="error" title={status.error.message} retry={() => void status.refetch()} />
             ) : state?.maintenance_mode ? (
               <State
-                kind="error"
+                kind="loading"
                 title={state.maintenance_reason ?? '系统维护中'}
                 retry={() => void status.refetch()}
-              />
+              >
+                {state.active_restore_id && <p role="status">数据恢复正在进行，完成后将自动重新加载业务数据。</p>}
+              </State>
             ) : !state?.ready ? (
               <State kind="loading" title="系统尚未就绪" retry={() => void status.refetch()} />
             ) : !businessReady ? (
