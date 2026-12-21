@@ -94,8 +94,18 @@ class ChatService:
         self.database = database
         self.models = models
         self.jobs: dict[str, asyncio.Task[None]] = {}
+        self._admission = asyncio.Lock()
+        self._accepting = True
 
     async def begin(
+        self, session_id: UUID, key: UUID, *, question: str = "", target: UUID | None = None
+    ) -> Generation:
+        async with self._admission:
+            if not self._accepting:
+                raise APIError(503, "MAINTENANCE_MODE", "AI 服务正在停止")
+            return await self._begin(session_id, key, question=question, target=target)
+
+    async def _begin(
         self, session_id: UUID, key: UUID, *, question: str = "", target: UUID | None = None
     ) -> Generation:
         kind = "regenerate" if target else "initial"
@@ -314,8 +324,21 @@ class ChatService:
             self.jobs[gid].cancel()
         return Deleted(id=session_id, deleted=True)
 
+    async def drain(self, timeout: float = 30.0) -> None:
+        """Close admission, wait for active jobs, then persist interrupted states."""
+        self._accepting = False
+        async with asyncio.timeout(timeout):
+            async with self._admission:
+                jobs = list(self.jobs.values())
+            if jobs:
+                await asyncio.wait(jobs)
+            async with self.database.transaction(immediate=True) as db:
+                await recover(db)
+
     async def shutdown(self) -> None:
-        jobs = list(self.jobs.values())
+        self._accepting = False
+        async with self._admission:
+            jobs = list(self.jobs.values())
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
