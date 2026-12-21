@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import structlog
 from fastapi import FastAPI
+from sqlalchemy import text
 
 from github_weekly.api.errors import APIError
 from github_weekly.api.schemas import RestoreResult
@@ -116,28 +117,39 @@ async def restore_database(
 
         await verify_database(new_database)
 
-        # 在安全副本清理前关闭新库连接。
-        await new_database.close()
-        new_database = None
+        # 在安全副本仍存在时确认业务状态已经持久化。
+        async with new_database.transaction() as session:
+            persisted = (
+                await session.execute(
+                    text("""
+                        SELECT data_epoch,
+                               maintenance_mode,
+                               scheduler_paused
+                        FROM system_state
+                        WHERE id = 1
+                    """)
+                )
+            ).one()
 
+        if (
+            persisted[0] != str(epoch)
+            or persisted[1] != 0
+            or persisted[2] != 0
+        ):
+            raise RuntimeError(
+                "Restored database state mismatch"
+            )
+
+        # 此时业务事务已经结束，数据库已通过验证。
+        # finish 只清理恢复日志和安全副本，
+        # 不替换当前数据库文件。
         await asyncio.to_thread(
             transaction.commit
         )
         committed = True
 
-        # 重新打开已经完成持久化验证的数据库。
-        new_database, stored_epoch, reason = (
-            await initialize_database(
-                source,
-                clock=state.clock,
-            )
-        )
-
-        if stored_epoch != epoch or reason:
-            raise RuntimeError(
-                "Restored database state mismatch"
-            )
-
+        # 直接复用已经验证的数据库连接，
+        # 避免删除安全副本后再次打开数据库。
         state.database = new_database
         runtime.data_epoch = epoch
         runtime.missing_credentials = missing
