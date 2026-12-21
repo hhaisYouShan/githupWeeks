@@ -9,7 +9,6 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from anyio import to_thread
-from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
 from fastapi import APIRouter, Request
@@ -20,6 +19,24 @@ from .task import ready_database
 
 from .errors import APIError
 from .schemas import DatabaseInfo, Envelope, ErrorResponse
+
+class ExportResponse(FileResponse):
+    """响应中断时也释放临时目录。"""
+
+    def __init__(self, path: Path, temporary: tempfile.TemporaryDirectory[str]) -> None:
+        super().__init__(
+            path, media_type="application/zip",
+            filename="github-weekly-backup.zip",
+            headers={"Cache-Control": "no-store"},
+        )
+        self.temporary = temporary
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.temporary.cleanup()
+
 
 router = APIRouter(
     tags=["backup"],
@@ -125,13 +142,7 @@ async def export_backup(request: Request) -> FileResponse:
     temporary = tempfile.TemporaryDirectory(prefix="ghw-export-", dir=source.parent)
     try:
         archive = await to_thread.run_sync(_build_export, source, Path(temporary.name))
-        return FileResponse(
-            archive,
-            media_type="application/zip",
-            filename="github-weekly-backup.zip",
-            headers={"Cache-Control": "no-store"},
-            background=BackgroundTask(temporary.cleanup),
-        )
+        return ExportResponse(archive, temporary)
     except BaseException as exc:
         temporary.cleanup()
         if isinstance(exc, Exception):
