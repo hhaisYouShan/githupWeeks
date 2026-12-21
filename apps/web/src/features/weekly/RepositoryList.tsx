@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Icon } from '../../shared/Icon';
 import { LivePreview } from './LivePreview';
 import { beijingTime, periodStatus } from './board';
@@ -27,7 +28,8 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const q = (params.get('q') ?? '').trim();
-  const page = Math.max(1, Number(params.get('page')) || 1);
+  const requestedPage = Number(params.get('page') ?? '1');
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const client = useQueryClient();
   const appearance = appearances.find(([v]) => v === params.get('appearance'))?.[0] ?? 'all';
   const sort = sorts.find(([v]) => v === params.get('sort'))?.[0] ?? 'rank';
@@ -70,6 +72,15 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => weeklyService.favorite(id, enabled),
     onSettled: () => client.invalidateQueries({ queryKey: ['repositories'] }),
   });
+  useEffect(() => {
+    if (mode !== 'favorites' || !result.isSuccess || result.isFetching || mutation.isPending) return;
+    if (page <= 1 || result.data.items.length > 0) return;
+    setParams((old) => {
+      const next = new URLSearchParams(old);
+      next.set('page', String(page - 1));
+      return next;
+    }, { replace: true });
+  }, [mode, page, result.isSuccess, result.isFetching, result.data, mutation.isPending, setParams]);
   const w = result.data?.weekly;
   const dates = archive.data?.periods.map((p) => p.period_start_date) ?? [];
   const displayed = w?.display_period?.period_start_date ?? date ?? '';
@@ -225,6 +236,9 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
                   )}
                   {r.metrics.forks_total != null && (
                     <small>Forks {r.metrics.forks_total.toLocaleString()}</small>
+                  )}
+                  {mode === 'favorites' && r.favorited_at != null && (
+                    <small>收藏于 {beijingTime(r.favorited_at)}（北京时间）</small>
                   )}
                   {r.availability === 'deleted' && ' · 已删除'}
                   {r.availability === 'inaccessible' && ' · 暂不可访问'}
