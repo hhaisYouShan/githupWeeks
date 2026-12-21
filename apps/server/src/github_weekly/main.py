@@ -1,6 +1,7 @@
 """FastAPI 组合入口，基础服务与业务就绪状态分离。"""
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -21,8 +22,10 @@ from github_weekly.api.openapi import install_openapi
 from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
+from github_weekly.bootstrap.request_gate import RequestGate, RestoreGateMiddleware
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.initialize import initialize_database
+from github_weekly.infrastructure.database.restore_storage import RestoreStorage
 from github_weekly.infrastructure.logging.config import configure_logging
 from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
@@ -41,7 +44,7 @@ logger = structlog.get_logger(__name__)
 async def collection_loop(app: FastAPI, database: Database) -> None:
     """启动恢复后持续领取任务，正常计划与唤醒补偿分别处理。"""
     previous = app.state.clock()
-    while True:
+    while app.state.runtime.ready:
         now = app.state.clock()
         scheduled = policy.scheduled_at(policy.monday_of(now))
         trigger: periods.Trigger = "poll"
@@ -70,6 +73,29 @@ async def collection_loop(app: FastAPI, database: Database) -> None:
         await asyncio.sleep(0.5)
 
 
+def start_workers(app: FastAPI, database: Database) -> list[asyncio.Task[None]]:
+    workers: list[asyncio.Task[None]] = []
+    app.state.runtime.ready = True
+    workers.append(asyncio.create_task(collection_loop(app, database)))
+    models = ModelService(database, app.state.secrets)
+    app.state.chat = generation.ChatService(database, models)
+    workers.append(
+        asyncio.create_task(
+            introductions.worker(database, models, app.state.runtime)
+        )
+    )
+    settings = SettingsService(database, app.state.secrets)
+    for manual in (False, True):
+        workers.append(
+            asyncio.create_task(
+                enrichment.worker(
+                    database, settings, app.state.runtime, manual=manual
+                )
+            )
+        )
+    return workers
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings()
     root = config.data_dir.resolve()
@@ -80,15 +106,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
         workers: list[asyncio.Task[None]] = []
+        app.state.workers = workers
         database: Database | None = None
         try:
             configure_logging(config.log_level, root / "logs")
+            # 实例锁已持有，此时不存在本实例的活动下载。
+            for directory in (root / "database").glob("ghw-export-*"):
+                if directory.is_dir() and not directory.is_symlink():
+                    try:
+                        await asyncio.to_thread(shutil.rmtree, directory)
+                    except OSError:
+                        logger.warning("backup.cleanup_failed", module="system")
             app.state.secrets = SecretStore(root)
             logger.info("system.started", module="system", message="基础服务启动")
             app.state.database = None
             try:
-                if (root / "recovery" / "restore-journal.json").exists():
-                    raise RuntimeError("Restore journal requires recovery")
+                storage = RestoreStorage(
+                    root / "database" / "github_weekly.sqlite3", root / "recovery"
+                )
+                await asyncio.to_thread(storage.recover_at_startup)
                 database, epoch, reason = await initialize_database(
                     root / "database" / "github_weekly.sqlite3"
                 )
@@ -120,24 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         error_type=type(exc).__name__,
                     )
                 else:
-                    app.state.runtime.ready = True
-                    workers.append(asyncio.create_task(collection_loop(app, database)))
-                    models = ModelService(database, app.state.secrets)
-                    app.state.chat = generation.ChatService(database, models)
-                    workers.append(
-                        asyncio.create_task(
-                            introductions.worker(database, models, app.state.runtime)
-                        )
-                    )
-                    settings = SettingsService(database, app.state.secrets)
-                    for manual in (False, True):
-                        workers.append(
-                            asyncio.create_task(
-                                enrichment.worker(
-                                    database, settings, app.state.runtime, manual=manual
-                                )
-                            )
-                        )
+                    workers.extend(start_workers(app, database))
             yield
         finally:
             app.state.runtime.ready = False
@@ -146,6 +165,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await asyncio.gather(*workers, return_exceptions=True)
             logger.info("system.stopped", module="system", message="基础服务停止")
             try:
+                database = app.state.database
                 if database is not None:
                     if hasattr(app.state, "chat"):
                         await app.state.chat.shutdown()
@@ -156,8 +176,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="GitHub Weekly", version="0.1.0", lifespan=lifespan)
     app.state.runtime = Runtime()
+    app.state.request_gate = RequestGate()
     app.state.clock = utc_ms
     app.add_middleware(RequestMiddleware)
+    app.add_middleware(RestoreGateMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     app.include_router(router)
     app.include_router(api_router)
