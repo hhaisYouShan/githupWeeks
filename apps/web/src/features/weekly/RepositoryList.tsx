@@ -106,6 +106,10 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
               每周开源榜单 <em>✦</em>
             </h1>
             {!date && <CurrentCollectionSection displayedSnapshot={w?.snapshot?.id} />}
+            {!date && w?.current_period && w.display_period && w.current_period.id !== w.display_period.id && (
+              <p role="status">当前周期 {w.current_period.period_start_date} · {periodStatus(w.current_period)}，正在展示最近成功榜单 {w.display_period.period_start_date}。 <Link to={'/weekly/' + w.current_period.period_start_date}>查看当前周期</Link></p>
+            )}
+            {date && <Link to={'/' + location.search}>返回最新榜单</Link>}
             <div className="gw-week">
               <Button
                 aria-label="上一周"
