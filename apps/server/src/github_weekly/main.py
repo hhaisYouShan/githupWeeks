@@ -23,6 +23,7 @@ from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.initialize import initialize_database
+from github_weekly.infrastructure.database.restore_storage import RestoreStorage
 from github_weekly.infrastructure.logging.config import configure_logging
 from github_weekly.infrastructure.security.instance import InstanceLock
 from github_weekly.infrastructure.security.secrets import SecretStore
@@ -87,8 +88,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.info("system.started", module="system", message="基础服务启动")
             app.state.database = None
             try:
-                if (root / "recovery" / "restore-journal.json").exists():
-                    raise RuntimeError("Restore journal requires recovery")
+                storage = RestoreStorage(
+                    root / "database" / "github_weekly.sqlite3", root / "recovery"
+                )
+                await asyncio.to_thread(storage.recover_at_startup)
                 database, epoch, reason = await initialize_database(
                     root / "database" / "github_weekly.sqlite3"
                 )
