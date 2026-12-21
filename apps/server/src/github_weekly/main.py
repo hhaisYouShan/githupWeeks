@@ -21,6 +21,7 @@ from github_weekly.api.openapi import install_openapi
 from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
 from github_weekly.bootstrap.runtime import Runtime, prepare_directories
+from github_weekly.bootstrap.request_gate import RequestGate, RestoreGateMiddleware
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.initialize import initialize_database
 from github_weekly.infrastructure.database.restore_storage import RestoreStorage
@@ -159,8 +160,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="GitHub Weekly", version="0.1.0", lifespan=lifespan)
     app.state.runtime = Runtime()
+    app.state.request_gate = RequestGate()
     app.state.clock = utc_ms
     app.add_middleware(RequestMiddleware)
+    app.add_middleware(RestoreGateMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     app.include_router(router)
     app.include_router(api_router)
