@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import AssistantPanel from '../assistant/AssistantPanel';
 import ProjectIntroduction from './ProjectIntroduction';
@@ -8,7 +8,6 @@ import remarkGfm from 'remark-gfm';
 import { weeklyService } from '../../services/weekly';
 import type { Detail } from '../../services/contracts';
 import { Button, RepositoryAvatar, State } from '../../shared/WeeklyUI';
-import { beijingTime } from '../weekly/board';
 import './readme.css';
 
 function ProjectHistory({ id }: { id: string }) {
@@ -21,7 +20,6 @@ function ProjectHistory({ id }: { id: string }) {
     return <State kind="error" title={history.error.message} retry={() => void history.refetch()} />;
   return (
     <section>
-      <h2>上榜历史</h2>
       {history.data.points.length === 0 ? (
         <State kind="empty" title="暂无历史" />
       ) : (
@@ -49,11 +47,6 @@ function ProjectHistory({ id }: { id: string }) {
 }
 
 function ProjectReadme({ repository, readme }: Detail) {
-  const client = useQueryClient();
-  const refresh = useMutation({
-    mutationFn: () => weeklyService.refreshReadme(repository.id),
-    onSettled: () => client.invalidateQueries({ queryKey: ['project'] }),
-  });
   const { markdown, fetch_status, active_task_id, manual_refresh_active } = readme;
   const state = active_task_id
     ? manual_refresh_active
@@ -93,26 +86,13 @@ function ProjectReadme({ repository, readme }: Detail) {
   return (
     <section aria-label="README">
       <div className="gw-toolbar">
-        <h2>README</h2>
         <a href={original} target="_blank" rel="noopener noreferrer">
           查看原文
         </a>
-        <Button disabled={refresh.isPending || manual_refresh_active} onClick={() => refresh.mutate()}>
-          刷新 README
-        </Button>
       </div>
-      <p role="status">
-        {state}
-        {markdown && (
-          <>
-            {' '}
-            · {fetch_status !== 'succeeded' && '历史缓存 '}v{readme.content_version} · 更新于{' '}
-            {beijingTime(readme.fetched_at)}
-          </>
-        )}
-        {readme.checked_at && <> · 检查于 {beijingTime(readme.checked_at)}</>}
-      </p>
-      {refresh.isError && <State kind="error" title={refresh.error.message} />}
+      {(!markdown || fetch_status !== 'succeeded' || active_task_id) && (
+        <p role="status">{state}{markdown && ' · 显示历史缓存'}</p>
+      )}
       {markdown && (
         <article className="gw-readme">
           <Markdown
@@ -143,6 +123,8 @@ function ProjectReadme({ repository, readme }: Detail) {
 }
 export default function ProjectPage() {
   const { owner = '', repo = '' } = useParams();
+  const [tab, setTab] = useState<'readme' | 'history'>('readme');
+  useEffect(() => setTab('readme'), [owner, repo]);
   const [params] = useSearchParams();
   const period = params.get('period_date') ?? undefined;
   const client = useQueryClient();
@@ -182,12 +164,13 @@ export default function ProjectPage() {
       <div className="gw-project-head">
         <RepositoryAvatar url={r.avatar_url} name={r.name} />
         <div>
-          <h1>{r.full_name}</h1>
+          <p className="gw-detail-owner">{r.full_name.split('/')[0]}</p>
+          <h1>{r.name}</h1>
           <p>
-            {r.language ?? '未知语言'} · License {r.license ?? '—'}
+            License {r.license ?? '—'}
           </p>
         </div>
-        <a href={r.url} target="_blank" rel="noopener noreferrer">
+        <a className="gw-detail-github" href={r.url} target="_blank" rel="noopener noreferrer">
           GitHub
         </a>
         <Button
@@ -198,36 +181,34 @@ export default function ProjectPage() {
         </Button>
       </div>
       {favorite.isError && <State kind="error" title={favorite.error.message} />}
-      <div className="summary">
-        {[
-          ['榜单周期', r.metrics.period_date],
-          ['排名', r.metrics.rank],
-          ['Stars', r.metrics.stars_total],
-          ['本周新增', r.metrics.stars_period],
-          ['Forks', r.metrics.forks_total],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <small>{label}</small>
-            <strong>{value?.toLocaleString() ?? '—'}</strong>
-          </div>
-        ))}
+      <ProjectIntroduction key={'intro-' + r.id} repository={r} compact />
+      <div className="gw-detail-metrics">
+        <span>{r.language ?? '未知语言'}</span>
+        <span>☆ {r.metrics.stars_total?.toLocaleString() ?? '—'} Stars</span>
+        <span>{r.metrics.forks_total?.toLocaleString() ?? '—'} Forks</span>
+        <span className="gw-detail-growth">↗ {r.metrics.stars_period == null ? '—' : '+' + r.metrics.stars_period.toLocaleString()} 本周新增</span>
+        <span>排名 #{r.metrics.rank ?? '—'}</span>
+        <span>榜单周期 {r.metrics.period_date ?? '—'}</span>
       </div>
-      <p>
-        资料更新于 {beijingTime(r.metadata_updated_at)}
+      {(metadata_refresh_active || metadata_fields.some((field) => field.fetch_status !== 'succeeded') || r.availability === 'inaccessible' || r.availability === 'deleted') && <p role="status">
         {metadata_refresh_active
           ? ' · 正在更新'
           : metadata_fields.some((field) => field.fetch_status !== 'succeeded') && ' · 部分资料未能更新'}
         {r.availability === 'inaccessible' && ' · 暂不可访问'}
         {r.availability === 'deleted' && ' · 仓库已删除'}
-      </p>
+      </p>}
       {r.topics.length > 0 && <p>Topics · {r.topics.join(' · ')}</p>}
-      <ProjectIntroduction key={'intro-' + r.id} repository={r} />
-      <div className="reading">
+      <div className="reading gw-detail-reading">
         <div className="supplement">
           <AssistantPanel key={r.id} repositoryId={r.id} gate={chat_gate} readme={detail.data.readme} />
-          <ProjectHistory id={r.id} />
         </div>
-        <ProjectReadme key={'readme-' + r.id} {...detail.data} />
+        <div className="gw-detail-content">
+          <div className="gw-detail-tabs" role="group" aria-label="项目内容">
+            <button type="button" aria-pressed={tab === 'readme'} onClick={() => setTab('readme')}>README</button>
+            <button type="button" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>上榜记录</button>
+          </div>
+          {tab === 'readme' ? <ProjectReadme key={'readme-' + r.id} {...detail.data} /> : <ProjectHistory id={r.id} />}
+        </div>
       </div>
     </section>
   );
