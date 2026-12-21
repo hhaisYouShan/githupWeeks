@@ -69,6 +69,7 @@ export interface Repository {
   metrics: Metrics;
   favorite: boolean;
   favorited_at: number | null;
+  note_count: number;
   appearance_count: number;
   consecutive_count: number;
   appearance_status: "first" | "continuous" | "again" | null;
@@ -367,3 +368,25 @@ export interface CollectionSettings {timezone:'Asia/Shanghai';scheduled_weekday:
 export interface ModelDraft {name:string;provider:Provider;base_url:string;model_name:string;enabled:boolean;parameters:Record<string,unknown>;key_action:'keep'|'replace'|'clear';api_key?:string;tested_draft_id?:string}
 export interface ModelSelection {default_chat_model_id:string|null;introduction_model_id:string|null;revision:number}
 export interface ModelDelete {revision:number;replacement_default_id?:string|null;replacement_introduction_id?:string|null}
+
+export interface RepositoryNote {
+  id: string;
+  repository_id: string;
+  content: string;
+  revision: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RepositoryNotePage {
+  items: RepositoryNote[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface RepositoryNoteDeleted {
+  deleted: boolean;
+  id: string;
+}

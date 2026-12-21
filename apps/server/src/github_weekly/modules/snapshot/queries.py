@@ -99,6 +99,7 @@ def _repository(row: RowMapping, day: date) -> Repository:
         ),
         favorite=row["favorited_at"] is not None,
         favorited_at=row["favorited_at"],
+        note_count=row["note_count"],
         appearance_count=count,
         consecutive_count=streak,
         appearance_status="first" if count == 1 else "continuous" if streak > 1 else "again",
@@ -143,6 +144,11 @@ async def _items(session: AsyncSession, snapshot_id: UUID, day: date) -> list[Re
                    r.current_full_name, r.current_url, r.availability_status,
                    m.observed_at, m.avatar_url, m.license, m.topics, m.description, m.language,
                    f.created_at AS favorited_at,
+                   (
+                       SELECT COUNT(*)
+                       FROM repository_notes n
+                       WHERE n.repository_id = r.id
+                   ) AS note_count,
                    a.content, a.content_version, a.generation_status, a.generated_at,
                    a.error_code, a.source_readme_hash, a.source_description_hash,
                    CASE WHEN d.fetch_status != 'not_found' THEN d.content_hash END AS content_hash,

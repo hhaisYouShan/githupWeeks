@@ -1,0 +1,124 @@
+.gw-demo .gw-notes {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.gw-demo .gw-notes-editor {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.gw-demo .gw-notes textarea {
+  display: block;
+  width: 100%;
+  min-height: 150px;
+  padding: 12px;
+  resize: vertical;
+  box-sizing: border-box;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.7;
+}
+
+.gw-demo .gw-notes textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.gw-demo .gw-notes-toolbar,
+.gw-demo .gw-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.gw-demo .gw-note-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gw-demo .gw-note-timeline {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.gw-demo .gw-note-item {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.gw-demo .gw-note-header {
+  margin-bottom: 12px;
+}
+
+.gw-demo .gw-note-header time,
+.gw-demo .gw-notes small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.gw-demo .gw-note-content {
+  min-width: 0;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.gw-demo .gw-note-content pre,
+.gw-demo .gw-note-content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.gw-demo .gw-note-content > :first-child {
+  margin-top: 0;
+}
+
+.gw-demo .gw-note-content > :last-child {
+  margin-bottom: 0;
+}
+
+.gw-demo .gw-note-link {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.gw-demo .gw-note-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.gw-demo .gw-detail-tabs {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 560px) {
+  .gw-demo .gw-notes-editor,
+  .gw-demo .gw-note-item {
+    padding: 12px;
+  }
+
+  .gw-demo .gw-note-header {
+    align-items: flex-start;
+  }
+
+  .gw-demo .gw-notes textarea {
+    min-height: 130px;
+  }
+}

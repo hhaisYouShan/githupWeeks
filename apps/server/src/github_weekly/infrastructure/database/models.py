@@ -503,6 +503,69 @@ class Favorites(Base):
     created_at: Mapped[int] = mapped_column(Integer(), nullable=False)
 
 
+class RepositoryNotes(Base):
+    """项目个人备注，仅供本地用户使用。"""
+
+    __tablename__ = "repository_notes"
+
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(content)) > 0",
+            name="c1",
+        ),
+        CheckConstraint(
+            "length(content) <= 10000",
+            name="c2",
+        ),
+        CheckConstraint(
+            "revision >= 0",
+            name="c3",
+        ),
+        Index(
+            "ix_repository_notes_repository_created",
+            "repository_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        Text(),
+        primary_key=True,
+        nullable=False,
+    )
+
+    repository_id: Mapped[str] = mapped_column(
+        Text(),
+        ForeignKey(
+            "repositories.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+
+    content: Mapped[str] = mapped_column(
+        Text(),
+        nullable=False,
+    )
+
+    revision: Mapped[int] = mapped_column(
+        Integer(),
+        nullable=False,
+        server_default=text("0"),
+    )
+
+    created_at: Mapped[int] = mapped_column(
+        Integer(),
+        nullable=False,
+    )
+
+    updated_at: Mapped[int] = mapped_column(
+        Integer(),
+        nullable=False,
+    )
+
+
 class ChatSessions(Base):
     """chat_sessions 数据实体。"""
 

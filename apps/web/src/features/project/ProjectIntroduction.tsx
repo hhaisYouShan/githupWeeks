@@ -31,7 +31,7 @@ export default function ProjectIntroduction({repository, compact=false}:{
 
   return <section aria-label="项目介绍">
     {!compact && <h2>项目介绍</h2>}
-    <p>{content || repository.description || '暂无介绍'}</p>
+    <p className="gw-intro-content">{content || repository.description || '暂无介绍'}</p>
     {!(compact && needsModel && !generate.isError) && <div className="gw-toolbar">
       {!compact && content && generated_at && <small>生成于 {beijingTime(generated_at)}</small>}
       {stale && <span>待更新</span>}

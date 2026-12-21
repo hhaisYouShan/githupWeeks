@@ -1,6 +1,6 @@
 """项目身份确认与历史数据归并。"""
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from github_weekly.infrastructure.database.models import (
@@ -8,6 +8,7 @@ from github_weekly.infrastructure.database.models import (
     Favorites,
     Repositories,
     RepositoryNames,
+    RepositoryNotes,
     RepositoryRedirects,
     Tasks,
 )
@@ -164,6 +165,22 @@ async def _merge_chat_sessions(
 
     for chat in chats:
         chat.repository_id = target_id
+
+
+async def _merge_notes(
+    session: AsyncSession,
+    source_id: str,
+    target_id: str,
+) -> None:
+    await session.execute(
+        update(RepositoryNotes)
+        .where(
+            RepositoryNotes.repository_id == source_id,
+        )
+        .values(
+            repository_id=target_id,
+        )
+    )
 
 
 async def _merge_active_tasks(
@@ -348,6 +365,12 @@ async def _merge_identity(
     )
 
     await _merge_chat_sessions(
+        session,
+        source.id,
+        target.id,
+    )
+
+    await _merge_notes(
         session,
         source.id,
         target.id,

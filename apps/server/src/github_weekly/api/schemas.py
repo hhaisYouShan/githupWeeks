@@ -144,6 +144,7 @@ class Repository(Contract):
     metrics: Metrics
     favorite: bool
     favorited_at: int | None
+    note_count: int = Field(default=0, ge=0)
     appearance_count: int
     consecutive_count: int
     appearance_status: Literal["first", "continuous", "again"] | None
@@ -734,6 +735,50 @@ class Deleted(Contract):
 
     id: UUID
     deleted: bool
+
+
+class RepositoryNote(Contract):
+    """项目个人备注。"""
+
+    id: UUID
+    repository_id: UUID
+    content: str
+    revision: int
+    created_at: int
+    updated_at: int
+
+
+class RepositoryNoteCreate(Contract):
+    """创建个人备注。"""
+
+    content: str = Field(
+        min_length=1,
+        max_length=10000,
+    )
+
+
+class RepositoryNoteUpdate(Contract):
+    """更新个人备注。"""
+
+    content: str = Field(
+        min_length=1,
+        max_length=10000,
+    )
+
+    revision: StrictInt = Field(ge=0)
+
+
+class RepositoryNotePage(Contract):
+    items: list[RepositoryNote]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class RepositoryNoteDeleted(Contract):
+    deleted: bool
+    id: UUID
 
 
 class EventData(Contract):

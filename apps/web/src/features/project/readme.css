@@ -8,6 +8,10 @@
 .gw-detail .gw-detail-owner { margin: 0; color: var(--muted); }
 .gw-detail .gw-detail-github { background: var(--fg); color: var(--surface); border-radius: 9px; padding: 10px 16px; text-decoration: none; }
 .gw-detail > section[aria-label="项目介绍"] { margin: 12px 0; }
+.gw-detail .gw-intro-content {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .gw-detail-metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 16px 0 24px; color: var(--muted); font-size: 14px; }
 .gw-detail-growth { color: var(--green); font-weight: 600; }
 .gw-detail .gw-detail-reading { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px; align-items: start; border-top: 0; }

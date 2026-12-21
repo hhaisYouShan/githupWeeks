@@ -282,6 +282,24 @@ export default function RepositoryList({ mode }: { mode: 'weekly' | 'search' | '
                   {mode === 'favorites' && r.favorited_at != null && (
                     <small>收藏于 {beijingTime(r.favorited_at)}（北京时间）</small>
                   )}
+                  {r.note_count > 0 && (
+                    <Link
+                      className="gw-note-link"
+                      to={
+                        '/project/' +
+                        encodeURIComponent(r.owner) +
+                        '/' +
+                        encodeURIComponent(r.name) +
+                        '?' +
+                        new URLSearchParams({
+                          ...(displayed ? { period_date: displayed } : {}),
+                          tab: 'notes',
+                        }).toString()
+                      }
+                    >
+                      {r.note_count} 条备注
+                    </Link>
+                  )}
                   {r.availability === 'deleted' && ' · 已删除'}
                   {r.availability === 'inaccessible' && ' · 暂不可访问'}
                 </span>
