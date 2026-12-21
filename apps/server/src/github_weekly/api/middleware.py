@@ -24,9 +24,7 @@ class RequestMiddleware(BaseHTTPMiddleware):
                 "/api/system/health",
                 "/api/v1/system/status",
                 "/api/v1/events",
-                "/api/v1/restores",
-                "/api/v1/restores/preview",
-            } or path.startswith("/api/v1/restores/")
+            }
             if (
                 request.app.state.runtime.maintenance_reason
                 and path.startswith("/api/")

@@ -44,7 +44,7 @@ export default function DatabaseSettingsPage() {
         publishRestore(true);
         void client.invalidateQueries({ queryKey: ['system-status'] });
         await databaseService.restore(file!);
-        window.location.replace('/settings?tab=database');
+        window.location.replace('/');
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : '操作失败';
