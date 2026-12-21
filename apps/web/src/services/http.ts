@@ -9,6 +9,13 @@ export function acceptDataEpoch(epoch: string | null | undefined) {
   }
 }
 
+export function captureDataEpoch() {
+  const revision = epochRevision;
+  const epoch = currentEpoch;
+  return (eventEpoch?: string | null) => revision === epochRevision &&
+    (eventEpoch === undefined || epoch === undefined || eventEpoch === epoch);
+}
+
 type Query = Record<string, string | number | boolean | null | undefined>;
 export interface RequestOptions {
   query?: Query;
