@@ -68,6 +68,7 @@ class RestoreStorage:
             or shutil.disk_usage(self.database.parent).free < 2 * incoming + reserve
         ):
             raise OSError("Insufficient restore disk space")
+        self._record("preparing")
         try:
             with closing(sqlite3.connect(self.database.resolve().as_uri() + "?mode=ro", uri=True)) as source:
                 with closing(sqlite3.connect(self.safety)) as target:
@@ -82,9 +83,7 @@ class RestoreStorage:
             _sync_directory(self.database.parent)
             self._record("prepared")
         except BaseException:
-            if not self.journal.exists():
-                self.safety.unlink(missing_ok=True)
-                self.staged.unlink(missing_ok=True)
+            # preparing 阶段从未修改原库；保留日志供启动恢复。
             raise
 
     def _replace(self, source: Path) -> None:
@@ -118,9 +117,33 @@ class RestoreStorage:
         state = json.loads(self.journal.read_text(encoding="utf-8"))
         if state.get("phase") not in ("installed", "rolled_back"):
             raise RuntimeError("Restore not finalized")
-        self.journal.unlink()
-        _sync_directory(self.recovery)
+        self._record("finalized")
+        self._cleanup_finalized()
+
+    def _cleanup_finalized(self) -> None:
         self.safety.unlink(missing_ok=True)
         self.staged.unlink(missing_ok=True)
         _sync_directory(self.recovery)
         _sync_directory(self.database.parent)
+        self.journal.unlink()
+        _sync_directory(self.recovery)
+
+    def recover_at_startup(self) -> None:
+        """实例锁内、打开数据库之前执行；未知阶段保持维护。"""
+        if not self.journal.exists():
+            if self.safety.exists() or self.staged.exists():
+                raise RuntimeError("Untracked restore artifacts")
+            return
+        state = json.loads(self.journal.read_text(encoding="utf-8"))
+        if state.get("version") != 1:
+            raise RuntimeError("Unknown restore journal version")
+        phase = state.get("phase")
+        if phase in ("preparing", "prepared", "finalized", "rolled_back"):
+            _verify(self.database)
+            self._record("finalized")
+            self._cleanup_finalized()
+        elif phase in ("replacing", "installed", "rolling_back"):
+            self.rollback()
+            self.finish()
+        else:
+            raise RuntimeError("Unknown restore journal phase")
