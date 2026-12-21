@@ -1,6 +1,6 @@
 """进程级维护门禁及运行目录。业务就绪由后续数据库初始化显式开启。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
@@ -11,6 +11,9 @@ class Runtime:
     maintenance_reason: str | None = None
     data_epoch: UUID | None = None
     active_restore_id: UUID | None = None
+    missing_credentials: list[str] = field(
+        default_factory=list
+    )
 
     def enter_maintenance(self, reason: str) -> None:
         self.maintenance_reason = reason
