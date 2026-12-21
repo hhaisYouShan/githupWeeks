@@ -541,3 +541,135 @@ async def test_introduction_revision_changes_after_regeneration(
 
             assert saved is not None
             assert saved.content == updated
+
+
+LONG_INTRO = (
+    "这是一个功能完善的开源项目，主要面向需要处理复杂业务逻辑的开发者。"
+    "它提供了一整套清晰易懂的接口和工具，能够帮助团队快速搭建可靠的应用。"
+    "项目内置了任务调度、状态管理和错误恢复能力，降低了分布式系统的开发门槛。"
+    "同时支持插件化扩展，允许开发者根据自身需求灵活定制，适配多种运行环境。"
+    "无论是中小型团队还是大型企业，都可以借助它显著提升交付效率并减少重复劳动。"
+)
+
+TWO_PARAGRAPH_INTRO = (
+    "这是一个面向开发者的开源项目，用于解决日常工作中的具体问题。"
+    "\n\n"
+    "它提供了清晰的能力和简单的使用方式，适合团队快速上手。"
+)
+
+
+async def test_long_chinese_introduction_saves(db, tmp_path, monkeypatch):
+    generate = AsyncMock(return_value=LONG_INTRO)
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        wait_for_task(client, AUTO)
+
+        async with db.transaction() as session:
+            saved = await session.get(RepositoryIntroductions, RID)
+            assert saved is not None
+            assert saved.content == LONG_INTRO
+            assert saved.generation_status == "succeeded"
+
+
+async def test_overlong_introduction_fails(db, tmp_path, monkeypatch):
+    too_long = "介" * 400
+    generate = AsyncMock(return_value=too_long)
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        wait_for_task(client, AUTO, "failed")
+
+        async with db.transaction() as session:
+            saved = await session.get(RepositoryIntroductions, RID)
+            assert saved is not None
+            assert saved.generation_status == "failed"
+            assert saved.error_code == "INVALID_INTRODUCTION"
+
+
+async def test_think_tagged_introduction_fails(db, tmp_path, monkeypatch):
+    generate = AsyncMock(return_value="这是介绍 <think>内部推理</think>")
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        wait_for_task(client, AUTO, "failed")
+
+        async with db.transaction() as session:
+            saved = await session.get(RepositoryIntroductions, RID)
+            assert saved is not None
+            assert saved.generation_status == "failed"
+            assert saved.error_code == "INVALID_INTRODUCTION"
+
+
+async def test_two_paragraph_introduction_saves(db, tmp_path, monkeypatch):
+    generate = AsyncMock(return_value=TWO_PARAGRAPH_INTRO)
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        wait_for_task(client, AUTO)
+
+        async with db.transaction() as session:
+            saved = await session.get(RepositoryIntroductions, RID)
+            assert saved is not None
+            assert saved.content == TWO_PARAGRAPH_INTRO
+            assert saved.generation_status == "succeeded"
+
+
+async def test_failed_regeneration_preserves_previous_intro(db, tmp_path, monkeypatch):
+    generate = AsyncMock(side_effect=[INTRO, ""])
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        wait_for_task(client, AUTO)
+
+        response = client.post(REGENERATE, json={"idempotency_key": str(new_id())})
+        assert response.status_code == 202, response.text
+        task_id = response.json()["data"]["task_id"]
+        wait_for_task(client, task_id, "failed")
+
+        async with db.transaction() as session:
+            saved = await session.get(RepositoryIntroductions, RID)
+            assert saved is not None
+            assert saved.generation_status == "failed"
+            assert saved.content == INTRO
+
+
+async def test_introduction_uses_new_prompt(db, tmp_path, monkeypatch):
+    captured = []
+
+    async def generate(self, messages):
+        captured.append(messages)
+        return INTRO
+
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+
+    app = create_app(Settings(data_dir=tmp_path))
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        wait_for_task(client, AUTO)
+
+    assert captured, "模型未被调用"
+
+    system = captured[0][0]["content"]
+    user = captured[0][1]["content"]
+
+    assert "开源项目技术分析师" in system
+    assert "开源周榜编辑" not in system
+    assert "请根据以上项目资料生成中文项目介绍" in user
+    assert "请只写三句连贯的中文介绍" not in user
