@@ -64,3 +64,12 @@ check:
 	$(MAKE) api-generate
 	$(MAKE) check-web
 	$(MAKE) check-server
+
+# Only explicit release targets contact the deployment host.
+RELEASE_TARGETS := deploy-verify deploy-web deploy-api deploy-all deploy-status deploy-history \
+ deploy-protect deploy-unprotect deploy-clean rollback-web rollback-api \
+ db-status db-backup db-upgrade
+.PHONY: $(RELEASE_TARGETS)
+export VERSION CONFIRM SERVICE
+$(RELEASE_TARGETS):
+	@python3 deploy/scripts/publish.py $@

@@ -15,13 +15,26 @@ from github_weekly.modules.scheduler.policy import new_period
 from github_weekly.shared.time import new_id, utc_ms, week_start
 
 from .connection import Database
-from .schema_upgrade import upgrade_database
-from .verification import verify_database
+from .schema_upgrade import current_revision, upgrade_database
+from .verification import SCHEMA_REVISION, verify_database
+
+
+def migration_config() -> Config:
+    root = Path(__file__).resolve().parents[4]
+    migrations = root / "migrations"
+    for path in (
+        root / "alembic.ini",
+        migrations / "env.py",
+        migrations / "versions" / f"{SCHEMA_REVISION}.py",
+    ):
+        if not path.is_file():
+            raise RuntimeError(f"缺少 Alembic 文件: {path}")
+    return Config(str(root / "alembic.ini"))
 
 
 def migrate_to(path: Path, revision: str) -> None:
     """执行正式 Alembic 迁移到指定 revision。"""
-    config = Config(str(Path(__file__).resolve().parents[4] / "alembic.ini"))
+    config = migration_config()
     config.attributes["database_path"] = path
     command.upgrade(config, revision)
 
@@ -86,10 +99,13 @@ async def seed(database: Database, now: datetime) -> tuple[UUID, str | None]:
 
 
 async def initialize_database(
-    path: Path, *, clock: Callable[[], int] = utc_ms
+    path: Path, *, clock: Callable[[], int] = utc_ms, allow_migration: bool = True
 ) -> tuple[Database, UUID, str | None]:
     """首次初始化或打开已验证的现有数据库。"""
-    if not path.exists():
+    if not allow_migration:
+        if not path.is_file() or await asyncio.to_thread(current_revision, path) != SCHEMA_REVISION:
+            raise RuntimeError("生产数据库缺失或版本不匹配，请单独执行数据库升级")
+    elif not path.exists():
         await asyncio.to_thread(migrate_new, path)
     else:
         await asyncio.to_thread(

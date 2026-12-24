@@ -35,3 +35,17 @@ def prepare_directories(root: Path) -> None:
         "runtime",
     ):
         (root / name).mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+def verify_production_paths(root: Path) -> None:
+    from tempfile import TemporaryFile
+
+    from github_weekly.infrastructure.database.initialize import migration_config
+
+    migration_config()
+    for name in ("database", "runtime", "logs", "recovery"):
+        try:
+            with TemporaryFile(dir=root / name):
+                pass
+        except OSError as exc:
+            raise RuntimeError(f"生产目录不可写: {root / name}") from exc

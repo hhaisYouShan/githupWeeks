@@ -25,3 +25,7 @@ apps/server/data/
 /apps/web/src/services/generated/schema.d.ts
 /apps/web/src/services/generated/client.ts
 /apps/web/src/services/generated/events.ts
+
+/release/
+/deploy/.env
+/release.previous-*/

@@ -1,0 +1,51 @@
+name: github-weekly
+services:
+  web:
+    image: github-weekly-web:${WEB_VERSION:?WEB_VERSION required}
+    platform: linux/amd64
+    pull_policy: never
+    restart: unless-stopped
+    ports: ["127.0.0.1:18080:80"]
+    healthcheck:
+      test: ["CMD","wget","-q","-O","/dev/null","http://127.0.0.1/"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+  api:
+    image: github-weekly-api:${API_VERSION:?API_VERSION required}
+    platform: linux/amd64
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 75s
+    ports: ["127.0.0.1:18000:3001"]
+    environment:
+      GHW_ENVIRONMENT: production
+      GHW_DATA_DIR: /data
+      GHW_SECRET_BACKEND: encrypted_file
+      GHW_MASTER_KEY_FILE: /run/secrets/ghw_master_key
+      GHW_CREDENTIALS_DIR: /credentials
+      GHW_TRUSTED_HOSTS: '["localhost","127.0.0.1"]'
+    volumes:
+      - type: bind
+        source: ${DATA_DIR:?DATA_DIR required}
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CREDENTIALS_DIR:?CREDENTIALS_DIR required}
+        target: /credentials
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MASTER_KEY_FILE:?MASTER_KEY_FILE required}
+        target: /run/secrets/ghw_master_key
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json,urllib.request,sys; d=json.load(urllib.request.urlopen('http://127.0.0.1:3001/api/v1/system/status',timeout=4))['data']; sys.exit(0 if d['ready'] is True and d['maintenance_mode'] is False else 1)"
+      interval: 20s
+      timeout: 6s
+      start_period: 60s
+      retries: 3

@@ -21,7 +21,7 @@ from github_weekly.api.middleware import RequestMiddleware
 from github_weekly.api.openapi import install_openapi
 from github_weekly.api.router import router as api_router
 from github_weekly.bootstrap.config import Settings
-from github_weekly.bootstrap.runtime import Runtime, prepare_directories
+from github_weekly.bootstrap.runtime import Runtime, prepare_directories, verify_production_paths
 from github_weekly.bootstrap.request_gate import RequestGate, RestoreGateMiddleware
 from github_weekly.bootstrap.upload_gate import (
     RestoreUploadLimitMiddleware,
@@ -158,6 +158,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         prepare_directories(root)
+        if config.environment == "production":
+            verify_production_paths(root)
         lock = InstanceLock(root / "runtime" / "instance.lock")
         lock.acquire()
         workers: list[asyncio.Task[None]] = []
@@ -179,7 +181,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 "backup.cleanup_failed",
                                 module="system",
                             )
-            app.state.secrets = SecretStore(root)
+            vault = None
+            if config.secret_backend == "encrypted_file":
+                from github_weekly.infrastructure.security.encrypted_store import EncryptedStore
+
+                if config.master_key_file is None:
+                    raise RuntimeError("缺少主密钥配置")
+                vault = EncryptedStore(
+                    config.credentials_dir or root / "secrets", config.master_key_file
+                )
+            app.state.secrets = SecretStore(root, vault=vault)
             logger.info("system.started", module="system", message="基础服务启动")
             app.state.database = None
             try:
@@ -188,7 +199,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
                 await asyncio.to_thread(storage.recover_at_startup)
                 database, epoch, reason = await initialize_database(
-                    root / "database" / "github_weekly.sqlite3"
+                    root / "database" / "github_weekly.sqlite3",
+                    allow_migration=config.environment != "production",
                 )
                 app.state.database = database
                 app.state.runtime.data_epoch = epoch
@@ -241,9 +253,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 database = app.state.database
                 if database is not None:
-                    if hasattr(app.state, "chat"):
-                        await app.state.chat.shutdown()
-                    await database.close()
+                    try:
+                        if hasattr(app.state, "chat"):
+                            await app.state.chat.shutdown()
+                    finally:
+                        await database.close()
                 app.state.database = None
             finally:
                 lock.close()
@@ -257,7 +271,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestMiddleware)
     app.add_middleware(RestoreUploadLimitMiddleware)
     app.add_middleware(RestoreGateMiddleware)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.trusted_hosts, www_redirect=False)
     app.include_router(router)
     app.include_router(api_router)
     app.add_exception_handler(APIError, api_error_handler)
