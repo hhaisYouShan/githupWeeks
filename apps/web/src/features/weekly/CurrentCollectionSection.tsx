@@ -9,7 +9,6 @@ export function CurrentCollectionSection({displayedSnapshot}:{displayedSnapshot?
   const overview = useQuery({
     queryKey: ["collection", "overview"],
     queryFn: async ({ signal }) => (await weeklyBoard.overview(signal)).data,
-    refetchInterval: 5000,
   });
   const ready = !!overview.data;
   const period = overview.data?.current_period;

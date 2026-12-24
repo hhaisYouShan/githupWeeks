@@ -1,4 +1,4 @@
-import { label, Status } from './presentation';
+import { label, Status, TaskProject } from './presentation';
 import { beijingTime } from '../weekly/board';
 import { useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
@@ -65,7 +65,7 @@ export default function TaskPage() {
         <>
           <section className="task">
             <h2>
-              {label(detail.data.task.task_type)} <Status value={detail.data.task.status} />
+              {label(detail.data.task.task_type)}<TaskProject fullName={detail.data.task.repository_full_name} /> <Status value={detail.data.task.status} />
             </h2>
             <p>
               {label(detail.data.task.trigger_type)} · 开始 {beijingTime(detail.data.task.started_at ?? null)}{' '}

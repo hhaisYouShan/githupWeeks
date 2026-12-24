@@ -1,12 +1,12 @@
 """受控的旧版数据库 Schema 升级。
 
-只允许 0002_effective_items 升级到 0003_repository_notes。
+只允许已验证的 0002、0003、0004 升级到当前版本。
 全新数据库仍使用 migrate_new 迁移到 head。
 已为最新版本时跳过；未知版本一律拒绝。
 
 升级在隔离候选副本中执行，使用独立的迁移日志
 （与用户主动恢复的日志分离），失败时保留可打开的
-0002 原库，崩溃后下次启动可恢复。
+原库，崩溃后下次启动可恢复。
 """
 
 import json
@@ -170,13 +170,13 @@ def _migrate_candidate(candidate: Path, revision: str) -> None:
 
 
 def upgrade_database(path: Path, recovery: Path) -> None:
-    """受控升级 0002 → 0003；已是最新或未知版本按规则处理。"""
+    """受控升级 0002/0003/0004 → 0005；已是最新或未知版本按规则处理。"""
     revision = current_revision(path)
 
     if revision == SCHEMA_REVISION:
         return
 
-    if revision != UPGRADE_FROM:
+    if revision not in (UPGRADE_FROM, "0003_repository_notes", "0004_readme_translations"):
         raise RuntimeError("Unsupported database schema revision")
 
     recovery.mkdir(parents=True, exist_ok=True)
@@ -187,11 +187,11 @@ def upgrade_database(path: Path, recovery: Path) -> None:
     revision = current_revision(path)
     if revision == SCHEMA_REVISION:
         return
-    if revision != UPGRADE_FROM:
+    if revision not in (UPGRADE_FROM, "0003_repository_notes", "0004_readme_translations"):
         raise RuntimeError("Unsupported database schema revision")
 
     _integrity(path)
-    _verify_schema(path, UPGRADE_FROM)
+    _verify_schema(path, revision)
 
     candidate = path.with_name(path.name + ".upgrade-candidate")
     try:

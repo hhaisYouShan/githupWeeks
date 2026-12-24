@@ -133,6 +133,8 @@ export interface Detail {
 export interface Readme {
   repository_id: string;
   markdown: string | null;
+  translation: Record<string, string> | null;
+  translation_revision: number;
   content_version: number;
   content_hash: string | null;
   source_url: string | null;
@@ -269,6 +271,7 @@ export interface Task {
   trigger_type: string;
   period_id: string | null;
   repository_id: string | null;
+  repository_full_name?: string | null;
   parent_task_id: string | null;
   scheduled_at: number | null;
   available_at: number;
@@ -370,6 +373,7 @@ export interface ModelSelection {default_chat_model_id:string|null;introduction_
 export interface ModelDelete {revision:number;replacement_default_id?:string|null;replacement_introduction_id?:string|null}
 
 export interface RepositoryNote {
+  title: string;
   id: string;
   repository_id: string;
   content: string;

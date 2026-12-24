@@ -1,4 +1,4 @@
-import { label, Status } from './presentation';
+import { label, Status, TaskProject } from './presentation';
 import { beijingTime } from '../weekly/board';
 import { Progress } from './presentation';
 import { periodStatus } from '../weekly/board';
@@ -113,7 +113,6 @@ export default function CollectionPage() {
   const overview = useQuery({
     queryKey: ['collection', 'overview'],
     queryFn: ({ signal }) => collectionService.overview(signal),
-    refetchInterval: 5000,
   });
   const tasks = useQuery({
     queryKey: ['collection', 'tasks', page, type, status],
@@ -287,6 +286,7 @@ export default function CollectionPage() {
                     <tr key={t.id}>
                       <td>
                         <Link to={'/collection/' + t.id}>{label(t.task_type)}</Link>
+                        <TaskProject fullName={t.repository_full_name} />
                       </td>
                       <td>
                         <Status value={t.status} />

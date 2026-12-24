@@ -48,11 +48,11 @@ def _content(value: str) -> str:
             "备注内容不能为空",
         )
 
-    if len(value) > 10000 or "\x00" in value:
+    if len(value) > 50000 or "\x00" in value:
         raise APIError(
             422,
             "VALIDATION_ERROR",
-            "备注内容无效或超过10000字符",
+            "备注内容无效或超过50000字符",
         )
 
     return value
@@ -149,6 +149,7 @@ async def create_note(
         row = RepositoryNotes(
             id=str(new_id()),
             repository_id=rid,
+            title=body.title.strip(),
             content=content,
             revision=0,
             created_at=now,
@@ -208,6 +209,8 @@ async def update_note(
                 "备注已被修改，请刷新后重试",
             )
 
+        if "title" in body.model_fields_set:
+            row.title = body.title.strip()
         row.content = content
         row.revision += 1
         row.updated_at = utc_ms()

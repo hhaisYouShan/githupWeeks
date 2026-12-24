@@ -1,3 +1,4 @@
+import { statusInterval, overviewInterval } from './polling';
 import { Link, Routes, Route, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -26,12 +27,13 @@ export default function App() {
   const status = useQuery({
     queryKey: ['system-status'],
     queryFn: ({ signal }) => systemService.status(signal),
-    refetchInterval: ({ state: queryState }) => queryState.data?.data.maintenance_mode ? 1000 : 5000,
+    refetchInterval: ({ state }) => state.status === 'error' ? 5_000 : statusInterval(state.data?.data),
     retry: false,
   });
   const [acceptedEpoch, setAcceptedEpoch] = useState<string | null | undefined>(undefined);
   const nextEpoch = status.data?.data_epoch ?? null;
   const state = status.data?.data;
+  const recoveryRequired = state?.maintenance_reason === 'DATABASE_RECOVERY_REQUIRED';
   const available = status.isSuccess && !!state?.ready && !state.maintenance_mode;
   const businessReady = available && acceptedEpoch === nextEpoch;
   const generalTheme = useGeneralTheme(businessReady);
@@ -57,7 +59,11 @@ export default function App() {
     queryKey: ['collection','overview'],
     queryFn: ({signal}) => collectionService.overview(signal),
     enabled: businessReady,
-    refetchInterval: businessReady ? 5000 : false,
+    refetchInterval: ({ state }) => {
+      if (!businessReady) return false;
+      if (state.status === 'error') return 30_000;
+      return overviewInterval(state.data, Date.now(), state.dataUpdatedAt);
+    },
   });
   const previousWork = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -233,10 +239,13 @@ export default function App() {
               <State kind="error" title={status.error.message} retry={() => void status.refetch()} />
             ) : state?.maintenance_mode ? (
               <State
-                kind="loading"
-                title={state.maintenance_reason ?? '系统维护中'}
+                kind={recoveryRequired ? 'error' : 'loading'}
+                title={recoveryRequired ? '数据库启动检查失败' : state.maintenance_reason ?? '系统维护中'}
                 retry={() => void status.refetch()}
               >
+                {recoveryRequired && (
+                  <p>请查看后端日志，排查后重启后端。重试仅刷新状态，请勿删除数据库。</p>
+                )}
                 {state.active_restore_id && <p role="status">数据恢复正在进行，完成后将自动重新加载业务数据。</p>}
               </State>
             ) : !state?.ready ? (

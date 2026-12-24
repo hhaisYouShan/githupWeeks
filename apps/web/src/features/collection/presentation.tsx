@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type { WorkCounts } from '../../services/contracts';
 const terms: Record<string, string> = {
   queued: '排队中',
@@ -51,5 +52,17 @@ export function Progress({ title, counts }: { title: string; counts: WorkCounts 
         等待 {queued}　运行中 {running}　部分成功 {partial}　失败 {failed}
       </p>
     </>
+  );
+}
+
+export function TaskProject({ fullName }: { fullName?: string | null }) {
+  const [owner, name] = fullName?.split('/') ?? [];
+  if (!owner || !name) return null;
+  return (
+    <span style={{ overflowWrap: 'anywhere' }}>
+      {' · '}
+      <Link to={`/project/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`}
+        title={fullName ?? undefined} aria-label={`查看项目 ${fullName}`}>{name}</Link>
+    </span>
   );
 }

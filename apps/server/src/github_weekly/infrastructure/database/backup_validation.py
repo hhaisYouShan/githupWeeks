@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
 
+from .verification import SCHEMA_REVISION
 from .schema_validation import (
     trusted_schema_for,
     validate_schema,
@@ -20,6 +21,8 @@ MAX_MANIFEST_BYTES = 64 * 1024
 SUPPORTED_SCHEMA_VERSIONS = (
     "0002_effective_items",
     "0003_repository_notes",
+    "0004_readme_translations",
+    SCHEMA_REVISION,
 )
 
 # 与正式 Alembic 迁移中的不可变历史保护触发器保持一致。
@@ -132,14 +135,14 @@ def validate_archive(archive: Path, destination: Path, schema_version: str) -> N
             if total != database_info.file_size or digest.hexdigest() != manifest.get("sha256"):
                 raise ValueError("Backup checksum mismatch")
         _validate_database(destination, manifest_version, manifest_version)
-        if manifest_version == "0002_effective_items":
+        if manifest_version != SCHEMA_REVISION:
             from .initialize import migrate_to
 
-            migrate_to(destination, "0003_repository_notes")
+            migrate_to(destination, SCHEMA_REVISION)
             _validate_database(
                 destination,
-                "0003_repository_notes",
-                "0003_repository_notes",
+                SCHEMA_REVISION,
+                SCHEMA_REVISION,
             )
     except BaseException:
         if created:
