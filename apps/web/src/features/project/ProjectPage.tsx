@@ -1,7 +1,8 @@
+import { useReadmeTranslation } from './ReadmeTranslation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import AssistantPanel from '../assistant/AssistantPanel';
+import FloatingAssistant from '../assistant/AssistantPanel';
 import ProjectIntroduction from './ProjectIntroduction';
 import ProjectNotes from './ProjectNotes';
 import Markdown from 'react-markdown';
@@ -56,6 +57,7 @@ function ProjectReadme({ repository, readme }: Detail) {
     onMutate: () => captureDataEpoch(),
     onSettled: (_data, _error, _vars, valid) => valid?.() ? client.invalidateQueries({ queryKey: ['project'] }) : undefined,
   });
+  const translation = useReadmeTranslation(readme);
   const { markdown, fetch_status, active_task_id, manual_refresh_active } = readme;
   const state = active_task_id
     ? manual_refresh_active
@@ -95,6 +97,7 @@ function ProjectReadme({ repository, readme }: Detail) {
   return (
     <section aria-label="README">
       <div className="gw-toolbar">
+        {translation.controls}
         <a href={original} target="_blank" rel="noopener noreferrer">
           查看原文
         </a>
@@ -103,10 +106,10 @@ function ProjectReadme({ repository, readme }: Detail) {
         <p role="status">{state}{markdown && ' · 显示历史缓存'}</p>
       )}
       {markdown && (
-        <article className="gw-readme">
+        <article className="gw-readme" tabIndex={0} aria-label="README 正文">
           <Markdown
             skipHtml
-            remarkPlugins={[remarkGfm]}
+            remarkPlugins={[remarkGfm, translation.translateText]}
             components={{
               a: ({ href, children }) => (
                 <a href={resolve(href)} target="_blank" rel="noopener noreferrer">
@@ -178,10 +181,6 @@ export default function ProjectPage() {
   const candidate = navigationState?.returnTo;
   const returnTo = typeof candidate === 'string' && /^\/(?:weekly\/[^/?#]+|search|favorites)?(?:\?[^#]*)?$/.test(candidate)
     ? candidate : period ? '/weekly/' + encodeURIComponent(period) : '/';
-  const loaded = !!detail.data;
-  useEffect(() => {
-    if (loaded && hash === '#assistant') document.getElementById('assistant')?.scrollIntoView();
-  }, [hash, loaded]);
   if (detail.isPending) return <State kind="loading" title="加载项目详情" />;
   const error = detail.isError && (
     <State kind="error" title={detail.error.message} retry={() => void detail.refetch()} />
@@ -192,27 +191,36 @@ export default function ProjectPage() {
     <section className="gw-detail">
       <Link to={returnTo}>← {returnTo.startsWith('/search') ? '返回搜索' : returnTo.startsWith('/favorites') ? '返回收藏' : '返回榜单'}</Link>
       {error}
-      <div className="gw-project-head">
-        <RepositoryAvatar url={r.avatar_url} name={r.name} />
-        <div>
-          <p className="gw-detail-owner">{r.full_name.split('/')[0]}</p>
-          <h1>{r.name}</h1>
-          <p>
-            License {r.license ?? '—'}
-          </p>
-        </div>
-        <a className="gw-detail-github" href={r.url} target="_blank" rel="noopener noreferrer">
-          GitHub
-        </a>
-        <Button
-          disabled={favorite.isPending}
-          onClick={() => favorite.mutate({ id: r.id, enabled: !r.favorite })}
-        >
-          {r.favorite ? '取消收藏' : '收藏'}
-        </Button>
-      </div>
+      <ProjectIntroduction
+        key={'intro-' + r.id}
+        repository={r}
+        compact
+        renderHeader={(action) => (
+          <div className="gw-project-head">
+            <RepositoryAvatar url={r.avatar_url} name={r.name} />
+            <div>
+              <p className="gw-detail-owner">{r.full_name.split('/')[0]}</p>
+              <h1>{r.name}</h1>
+              <p>
+                License {r.license ?? '—'}
+              </p>
+            </div>
+            <div className="gw-detail-actions">
+              {action}
+              <a className="gw-detail-github" href={r.url} target="_blank" rel="noopener noreferrer">
+                GitHub
+              </a>
+              <Button
+                disabled={favorite.isPending}
+                onClick={() => favorite.mutate({ id: r.id, enabled: !r.favorite })}
+              >
+                {r.favorite ? '取消收藏' : '收藏'}
+              </Button>
+            </div>
+          </div>
+        )}
+      />
       {favorite.isError && <State kind="error" title={favorite.error.message} />}
-      <ProjectIntroduction key={'intro-' + r.id} repository={r} compact />
       <div className="gw-detail-metrics">
         <span>{r.language ?? '未知语言'}</span>
         <span>☆ {r.metrics.stars_total?.toLocaleString() ?? '—'} Stars</span>
@@ -228,18 +236,16 @@ export default function ProjectPage() {
         {r.availability === 'inaccessible' && ' · 暂不可访问'}
         {r.availability === 'deleted' && ' · 仓库已删除'}
       </p>}
-      {r.topics.length > 0 && <p>Topics · {r.topics.join(' · ')}</p>}
       <div className="reading gw-detail-reading">
-        <div className="supplement">
-          <AssistantPanel key={r.id} repositoryId={r.id} gate={chat_gate} readme={detail.data.readme} />
-        </div>
+        <FloatingAssistant key={r.id} repositoryId={r.id} gate={chat_gate}
+          readme={detail.data.readme} openOnEntry={hash === '#assistant'} />
         <div className="gw-detail-content">
           <div className="gw-detail-tabs" role="group" aria-label="项目内容">
             <button type="button" aria-pressed={tab === 'readme'} onClick={() => setTab('readme')}>README</button>
             <button type="button" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>上榜记录</button>
             <button type="button" aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>我的备注（{r.note_count ?? 0}）</button>
           </div>
-          {tab === 'readme' && <ProjectReadme key={'readme-' + r.id} {...detail.data} />}
+          {tab === 'readme' && <ProjectReadme key={[r.id, detail.data.readme.content_hash, detail.data.readme.translation_revision].join(':')} {...detail.data} />}
           {tab === 'history' && <ProjectHistory id={r.id} />}
           {notesOpened && (
             <div hidden={tab !== 'notes'}>

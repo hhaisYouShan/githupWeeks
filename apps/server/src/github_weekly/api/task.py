@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from github_weekly.infrastructure.database.connection import Database
 from github_weekly.infrastructure.database.models import (
     CollectionRawData,
+    Repositories,
+    RepositoryRedirects,
     TaskAttempts,
     TaskEvents,
     Tasks,
@@ -79,8 +81,8 @@ async def list_tasks(
             if value is not None:
                 filters.append(column == str(value))
         total = await session.scalar(select(func.count()).select_from(Tasks).where(*filters)) or 0
-        rows = await session.scalars(
-            select(Tasks)
+        rows = await session.execute(
+            tasks_with_repository()
             .where(*filters)
             .order_by(Tasks.created_at.desc(), Tasks.id.desc())
             .offset((page - 1) * 20)
@@ -90,9 +92,10 @@ async def list_tasks(
         gate = await policy.manual_gate(session, request.app.state.clock())
         items = [
             task_projection(
-                row, period.id if period else None, gate, await enrichment.can_retry(session, row)
+                row, period.id if period else None, gate, await enrichment.can_retry(session, row),
+                repository_full_name=full_name,
             )
-            for row in rows
+            for row, full_name in rows
         ]
         data = Page[Task](
             items=items, total=total, page=page, page_size=20, total_pages=(total + 19) // 20
@@ -109,7 +112,10 @@ async def list_tasks(
 async def task_detail(task_id: UUID, request: Request) -> Envelope[TaskDetail]:
     """任务详情。"""
     async with ready_database(request).transaction() as session:
-        task = await require_task(session, task_id)
+        row = (await session.execute(tasks_with_repository().where(Tasks.id == str(task_id)))).one_or_none()
+        if row is None:
+            raise APIError(404, "TASK_NOT_FOUND", "任务不存在")
+        task, full_name = row
         attempts = list(
             await session.scalars(
                 select(TaskAttempts)
@@ -136,7 +142,7 @@ async def task_detail(task_id: UUID, request: Request) -> Envelope[TaskDetail]:
                 .where(WeeklySnapshotItems.snapshot_id == snapshot.id)
             )
         data = TaskDetail(
-            task=await task_view(session, task, request.app.state.clock()),
+            task=await task_view(session, task, request.app.state.clock(), full_name),
             attempts=[
                 TaskAttempt.model_validate({k: getattr(a, k) for k in TaskAttempt.model_fields})
                 for a in attempts
@@ -277,18 +283,36 @@ async def require_task(session: AsyncSession, task_id: UUID) -> Tasks:
     return task
 
 
-async def task_view(session: AsyncSession, task: Tasks, now: int) -> Task:
+def tasks_with_repository():
+    """按归并后的项目身份取名称，同时保留没有关联项目的任务。"""
+    return (
+        select(Tasks, Repositories.current_full_name)
+        .outerjoin(RepositoryRedirects, RepositoryRedirects.source_repository_id == Tasks.repository_id)
+        .outerjoin(
+            Repositories,
+            Repositories.id == func.coalesce(
+                RepositoryRedirects.target_repository_id, Tasks.repository_id
+            ),
+        )
+    )
+
+
+async def task_view(
+    session: AsyncSession, task: Tasks, now: int, full_name: str | None
+) -> Task:
     period = await policy.current(session, now)
     return task_projection(
         task,
         period.id if period else None,
         await policy.manual_gate(session, now),
         await enrichment.can_retry(session, task),
+        repository_full_name=full_name,
     )
 
 
 def task_projection(
-    task: Tasks, period_id: str | None, gate: ActionGate, retry_project: bool = False
+    task: Tasks, period_id: str | None, gate: ActionGate, retry_project: bool = False,
+    *, repository_full_name: str | None = None,
 ) -> Task:
     if retry_project:
         gate = ActionGate(allowed=True, reason_code=None, message=None, confirmation_required=False)
@@ -301,7 +325,8 @@ def task_projection(
         gate = policy.denied("CONFLICT", "当前任务不可重试")
     return Task.model_validate(
         {
-            **{k: getattr(task, k) for k in Task.model_fields if k != "retry"},
+            **{k: getattr(task, k) for k in Task.model_fields if k not in {"retry", "repository_full_name"}},
+            "repository_full_name": repository_full_name,
             "retry": gate,
         }
     )

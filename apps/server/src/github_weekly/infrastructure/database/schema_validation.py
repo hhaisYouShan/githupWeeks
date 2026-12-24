@@ -9,6 +9,19 @@ from pathlib import Path
 SchemaEntry = tuple[str, str, str, str | None]
 
 
+def _canonical_sql(kind: str, name: str, sql: str | None) -> str | None:
+    # 63d21dd 与 05f98d0 的 0002 迁移仅此处换行不同。
+    # 只兼容该视图的历史写法，其余 SQL 仍逐字校验。
+    if kind == "view" and name == "effective_snapshot_items" and sql:
+        expression = "COALESCE(r.target_repository_id, i.repository_id) AS effective_repository_id,"
+        return sql.replace(
+            "SELECT i.*, " + expression,
+            "SELECT i.*,\n                " + expression,
+            1,
+        )
+    return sql
+
+
 def read_schema(
     db: sqlite3.Connection,
 ) -> tuple[SchemaEntry, ...]:
@@ -27,7 +40,7 @@ def read_schema(
     ).fetchall()
 
     return tuple(
-        (kind, name, table, sql)
+        (kind, name, table, _canonical_sql(kind, name, sql))
         for kind, name, table, sql in rows
     )
 

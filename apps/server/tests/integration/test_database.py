@@ -30,7 +30,7 @@ async def test_schema(migrated):
         async with db.engine.connect() as conn:
             names = await conn.run_sync(lambda c: inspect(c).get_table_names())
             assert set(names) == set(Base.metadata.tables) | {"alembic_version"}
-            assert len(Base.metadata.tables) == 24
+            assert len(Base.metadata.tables) == 25
             assert (await conn.execute(text("PRAGMA foreign_keys"))).scalar() == 1
             assert (await conn.execute(text("PRAGMA journal_mode"))).scalar() == "wal"
             for name, table in Base.metadata.tables.items():

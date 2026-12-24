@@ -1,3 +1,4 @@
+import { Icon } from '../../shared/Icon';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useQuery,useInfiniteQuery,useMutation,useQueryClient} from '@tanstack/react-query';
 import {Link} from 'react-router-dom';
@@ -169,7 +170,49 @@ function Conversation({id,repositoryId,gate,readme,onDeleted}:PanelProps & {id:s
   </>;
 }
 
-export default function AssistantPanel(props:PanelProps){
+export default function FloatingAssistant({ openOnEntry, ...props }: PanelProps & { openOnEntry: boolean }) {
+  const [state, setState] = useState<'idle' | 'open' | 'hidden'>(openOnEntry ? 'open' : 'idle');
+  const launcher = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const open = state === 'open';
+
+  function minimize() {
+    setState('hidden');
+    launcher.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (openOnEntry) setState('open');
+  }, [openOnEntry]);
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.focus({ preventScroll: true });
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented &&
+          !document.querySelector('dialog[open]')) minimize();
+    }
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [open]);
+
+  const label = open ? '收起 AI 助手' : '打开 AI 助手';
+  return (
+    <div className="gw-floating-assistant">
+      <button type="button" className="gw-chat-launcher" ref={launcher}
+        aria-expanded={open} aria-controls="gw-chat-window" aria-label={label} title={label}
+        onClick={() => open ? minimize() : setState('open')}>
+        {open ? <span aria-hidden="true">×</span> : <Icon name="chat" size={26} />}
+      </button>
+      <div id="gw-chat-window" ref={panel} hidden={!open} tabIndex={-1}
+        role="dialog" aria-label="项目 AI 助手">
+        {state !== 'idle' && <AssistantPanel {...props} />}
+      </div>
+    </div>
+  );
+}
+
+function AssistantPanel(props:PanelProps){
   const {repositoryId,readme,gate}=props;
   const client=useQueryClient();
   const [page,setPage]=useState(1);

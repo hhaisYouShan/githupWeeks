@@ -25,12 +25,13 @@ export const notesService = {
   create(
     repositoryId: string,
     content: string,
+    title: string,
   ) {
     return request<RepositoryNote>(
       base(repositoryId),
       {
         method: 'POST',
-        body: { content },
+        body: { title, content },
       },
     );
   },
@@ -39,13 +40,14 @@ export const notesService = {
     repositoryId: string,
     noteId: string,
     content: string,
+    title: string,
     revision: number,
   ) {
     return request<RepositoryNote>(
       `${base(repositoryId)}/${encodeURIComponent(noteId)}`,
       {
         method: 'PUT',
-        body: { content, revision },
+        body: { title, content, revision },
       },
     );
   },

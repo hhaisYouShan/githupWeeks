@@ -33,8 +33,8 @@ def test_openapi_contract() -> None:
 
     # F10 简化后，原有 61 个操作移除 10 个，
     # 新增数据库信息、备份导出、备份恢复 3 个操作。
-    # 后续新增项目备注 4 个操作。
-    assert len(operations) == 58, sorted(operations)
+    # 后续新增项目备注 4 个操作及 README 翻译。
+    assert len(operations) == 60, sorted(operations)
 
     operation_ids = [
         operation["operationId"]
@@ -45,6 +45,8 @@ def test_openapi_contract() -> None:
     assert len(set(operation_ids)) == len(operation_ids)
 
     for operation_id in (
+        "translate_readme",
+        "save_readme_translation",
         "list_repository_notes",
         "create_repository_note",
         "update_repository_note",

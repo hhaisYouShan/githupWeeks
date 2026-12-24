@@ -1,9 +1,12 @@
 """repository 模块接口契约，业务实现后替换明确的 501 占位。"""
 
+import asyncio
+import json
 from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Request
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +15,10 @@ from github_weekly.infrastructure.database.models import (
     RepositoryMetadata,
     RepositoryNames,
     RepositoryReadmes,
+    ReadmeTranslations,
 )
+from github_weekly.modules.settings.providers import ProviderError
+from github_weekly.modules.repository.translation import translate_segments
 from github_weekly.modules.snapshot.queries import _items, periods
 from github_weekly.modules.task import enrichment
 
@@ -20,6 +26,7 @@ from .errors import APIError
 from github_weekly.modules.repository.resolution import canonical_id
 from .schemas import (
     ActionGate,
+    Contract,
     Detail,
     Envelope,
     ErrorResponse,
@@ -214,11 +221,17 @@ async def regenerate_introduction(
 async def readme_view(session: AsyncSession, rid: str) -> Readme:
     """读取缓存，不将旧缓存误报为本次获取成功。"""
     row = await session.get(RepositoryReadmes, rid)
+    saved = await session.get(ReadmeTranslations, rid)
     active = await enrichment.active(session, rid, "readme_refresh")
     return Readme.model_validate(
         {
             "repository_id": rid,
             "markdown": row.content if row else None,
+            "translation_revision": saved.revision if saved else 0,
+            "translation": (
+                json.loads(saved.segments_json)
+                if saved and row and row.content_hash == saved.content_hash else None
+            ),
             "content_version": row.content_version if row else 0,
             "content_hash": row.content_hash if row else None,
             "source_url": row.source_url if row else None,
@@ -290,3 +303,90 @@ async def detail_view(session: AsyncSession, rid: UUID, day: date | None) -> Det
             ),
         )
     raise APIError(404, "REPOSITORY_NOT_FOUND", "指定范围内无项目快照")
+
+
+class TranslationBatch(Contract):
+    content_version: int
+    segments: list[str] = Field(min_length=1, max_length=32)
+    model_id: UUID | None = None
+
+
+class TranslationResult(Contract):
+    model_id: UUID
+    segments: list[str]
+
+
+@router.post(
+    "/repositories/{repository_id}/readme/translate",
+    operation_id="translate_readme",
+    summary="将当前 README 的正文片段翻译成简体中文",
+)
+async def translate_readme(
+    repository_id: UUID, body: TranslationBatch, request: Request
+) -> Envelope[TranslationResult]:
+    if sum(map(len, body.segments)) > 2400 or any(not s.strip() for s in body.segments):
+        raise APIError(422, "VALIDATION_ERROR", "翻译片段为空或过长")
+    models = request.app.state.models
+    async with ready_database(request).transaction() as session:
+        rid = await canonical_id(session, repository_id)
+        row = await session.get(RepositoryReadmes, rid)
+        if not row or not row.content or row.content_version != body.content_version:
+            raise APIError(409, "CONFLICT", "README 已变更，请刷新后再翻译")
+        if any(segment not in row.content for segment in body.segments):
+            raise APIError(409, "CONFLICT", "翻译片段与当前 README 不符，请刷新后重试")
+        model = await models.introduction_model(session)
+        if not model:
+            raise APIError(409, "MODEL_NOT_CONFIGURED", "请先在系统设置中配置可用的中文介绍模型")
+        if body.model_id and str(body.model_id) != model.id:
+            raise APIError(409, "CONFLICT", "翻译模型已切换，请重新翻译")
+
+    provider = await models.provider_for(model)
+    try:
+        async with asyncio.timeout(165):
+            result = await translate_segments(provider, body.segments)
+    except TimeoutError as exc:
+        raise APIError(503, "UPSTREAM_UNAVAILABLE", "翻译超时，请重试") from exc
+    except ProviderError as exc:
+        raise APIError(503, "UPSTREAM_UNAVAILABLE", str(exc)) from exc
+    except (ValueError, RecursionError) as exc:
+        raise APIError(503, "UPSTREAM_UNAVAILABLE", "译文格式不完整，请重试") from exc
+    return Envelope(
+        data=TranslationResult(model_id=UUID(model.id), segments=result),
+        data_epoch=request.app.state.runtime.data_epoch,
+    )
+
+
+class TranslationSave(Contract):
+    content_hash: str
+    revision: int = Field(ge=0)
+    segments: dict[str, str] = Field(min_length=1)
+
+
+@router.put(
+    "/repositories/{repository_id}/readme/translation",
+    operation_id="save_readme_translation",
+    summary="保存完整中文译文，拒绝覆盖更新的原文或译文",
+)
+async def save_readme_translation(
+    repository_id: UUID, body: TranslationSave, request: Request
+) -> Envelope[int]:
+    async with ready_database(request).transaction(immediate=True) as session:
+        rid = await canonical_id(session, repository_id)
+        row = await session.get(RepositoryReadmes, rid)
+        if not row or not row.content or row.content_hash != body.content_hash:
+            raise APIError(409, "CONFLICT", "README 已变更，请刷新后再翻译")
+        saved = await session.get(ReadmeTranslations, rid)
+        if body.revision != (saved.revision if saved else 0):
+            raise APIError(409, "REVISION_CONFLICT", "已有更新的译文，请刷新后查看")
+        if sum(map(len, body.segments)) > len(row.content) or any(
+            not src.strip() or src not in row.content or not dst.strip()
+            for src, dst in body.segments.items()
+        ):
+            raise APIError(422, "VALIDATION_ERROR", "译文片段与 README 不匹配")
+        if not saved:
+            saved = ReadmeTranslations(repository_id=rid)
+            session.add(saved)
+        saved.content_hash = body.content_hash
+        saved.segments_json = json.dumps(body.segments, ensure_ascii=False)
+        saved.revision = body.revision + 1
+    return Envelope(data=body.revision + 1, data_epoch=request.app.state.runtime.data_epoch)

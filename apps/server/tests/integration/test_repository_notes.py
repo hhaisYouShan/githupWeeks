@@ -110,7 +110,7 @@ async def test_blank_content_returns_422(db, tmp_path):
 
 async def test_overlong_content_returns_422(db, tmp_path):
     with make_client(tmp_path) as client:
-        response = client.post(note_url(RID_A), json={"content": "x" * 10001})
+        response = client.post(note_url(RID_A), json={"content": "x" * 50001})
         assert response.status_code == 422
 
 
@@ -648,3 +648,17 @@ async def test_backup_restore_preserves_notes(db, tmp_path):
         assert page["total"] == 1
         assert page["items"][0]["content"] == "备份恢复备注"
         assert page["items"][0]["id"] == note["id"]
+
+
+async def test_note_title_and_unicode_limit(db, tmp_path):
+    with make_client(tmp_path) as client:
+        url = note_url(RID_A)
+        body = {"title": " Orca 架构 ", "content": "中" * 49999 + "🚀"}
+        note = client.post(url, json=body).json()["data"]
+        assert note["title"] == "Orca 架构" and note["content"] == body["content"]
+        path = note_url(RID_A, note["id"])
+        assert client.put(path, json={**body, "revision": 0, "content": body["content"]+"字"}).status_code == 422
+        assert client.post(url, json={**body, "title": "题"*121}).status_code == 422
+        assert client.put(path, json={"content": "修改", "revision": 0}).json()["data"]["title"] == note["title"]
+        assert client.put(path, json={**body, "title": "新标题", "revision": 1}).status_code == 200
+        assert client.get(url).json()["data"]["items"][0]["title"] == "新标题"

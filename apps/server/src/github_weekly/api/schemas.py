@@ -221,6 +221,8 @@ class Readme(Contract):
 
     repository_id: UUID
     markdown: str | None
+    translation: dict[str, str] | None = None
+    translation_revision: int = 0
     content_version: int
     content_hash: str | None
     source_url: str | None
@@ -291,6 +293,7 @@ class Task(Contract):
     trigger_type: str
     period_id: UUID | None
     repository_id: UUID | None
+    repository_full_name: str | None = None
     parent_task_id: UUID | None
     scheduled_at: int | None
     available_at: int
@@ -740,6 +743,8 @@ class Deleted(Contract):
 class RepositoryNote(Contract):
     """项目个人备注。"""
 
+    title: str
+
     id: UUID
     repository_id: UUID
     content: str
@@ -751,18 +756,20 @@ class RepositoryNote(Contract):
 class RepositoryNoteCreate(Contract):
     """创建个人备注。"""
 
+    title: str = Field(default="", max_length=120, pattern=r"^[^\r\n\x00]*$")
     content: str = Field(
         min_length=1,
-        max_length=10000,
+        max_length=50000,
     )
 
 
 class RepositoryNoteUpdate(Contract):
     """更新个人备注。"""
 
+    title: str = Field(default="", max_length=120, pattern=r"^[^\r\n\x00]*$")
     content: str = Field(
         min_length=1,
-        max_length=10000,
+        max_length=50000,
     )
 
     revision: StrictInt = Field(ge=0)

@@ -507,6 +507,7 @@ class RepositoryNotes(Base):
     """项目个人备注，仅供本地用户使用。"""
 
     __tablename__ = "repository_notes"
+    title: Mapped[str] = mapped_column(Text(), server_default="")
 
     __table_args__ = (
         CheckConstraint(
@@ -514,13 +515,14 @@ class RepositoryNotes(Base):
             name="c1",
         ),
         CheckConstraint(
-            "length(content) <= 10000",
+            "length(content) <= 50000",
             name="c2",
         ),
         CheckConstraint(
             "revision >= 0",
             name="c3",
         ),
+        CheckConstraint("length(title) <= 120", name="c4"),
         Index(
             "ix_repository_notes_repository_created",
             "repository_id",
@@ -818,3 +820,15 @@ class RestoreRecords(Base):
     started_at: Mapped[int] = mapped_column(Integer(), nullable=False)
     finished_at: Mapped[int | None] = mapped_column(Integer(), nullable=True)
     error_code: Mapped[str | None] = mapped_column(Text(), nullable=True)
+
+
+class ReadmeTranslations(Base):
+    """每个项目保留最近一次完整译文。"""
+
+    __tablename__ = "readme_translations"
+    repository_id: Mapped[str] = mapped_column(
+        Text(), ForeignKey("repositories.id", ondelete="CASCADE"), primary_key=True
+    )
+    content_hash: Mapped[str] = mapped_column(Text())
+    segments_json: Mapped[str] = mapped_column(Text())
+    revision: Mapped[int] = mapped_column(Integer())

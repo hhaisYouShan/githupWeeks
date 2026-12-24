@@ -106,7 +106,11 @@ async def test_first_model_auto_generation_and_failed_retry(db, tmp_path, monkey
         assert (
             denied.status_code == 409 and denied.json()["error"]["code"] == "MODEL_NOT_CONFIGURED"
         )
-        assert client.get(f"/api/v1/tasks/{AUTO}").json()["data"]["task"]["status"] == "queued"
+        detail = client.get(f"/api/v1/tasks/{AUTO}").json()["data"]["task"]
+        assert detail["status"] == "queued"
+        assert detail["repository_full_name"] == "org/editor"
+        tasks = client.get("/api/v1/tasks").json()["data"]["items"]
+        assert next(t for t in tasks if t["id"] == str(AUTO))["repository_full_name"] == "org/editor"
         generate.assert_not_awaited()
 
         assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
@@ -673,3 +677,70 @@ async def test_introduction_uses_new_prompt(db, tmp_path, monkeypatch):
     assert "开源周榜编辑" not in system
     assert "请根据以上项目资料生成中文项目介绍" in user
     assert "请只写三句连贯的中文介绍" not in user
+
+
+async def test_readme_translation(db, tmp_path, monkeypatch):
+    url = f"/api/v1/repositories/{RID}/readme/translate"
+    body = {"segments": [README], "content_version": 1}
+    generate = AsyncMock(return_value='["本地编辑器"]')
+    monkeypatch.setattr(HTTPProvider, "generate", generate)
+    with TestClient(create_app(Settings(data_dir=tmp_path)), base_url="http://localhost") as client:
+        assert client.post(url, json=body).status_code == 409
+        assert client.post("/api/v1/settings/models", json=MODEL).status_code == 201
+        assert client.post(url, json={**body, "content_version": 2}).status_code == 409
+        assert client.post(url, json={**body, "segments": ["unrelated"]}).status_code == 409
+        assert client.post(url, json=body).json()["data"]["segments"] == ["本地编辑器"]
+        generate.return_value = "[]"
+        assert client.post(url, json=body).status_code == 503
+    async with db.transaction() as session:
+        assert (await session.get(RepositoryReadmes, RID)).content == README
+
+
+async def test_translation_recovers_in_order():
+    from github_weekly.modules.repository.translation import translate_segments
+
+    provider = AsyncMock()
+    provider.generate.side_effect = [
+        '<think>...</think>\n```JSON\n{"2":"乙","1":"甲"}\n```',
+        '["缺了一段"]',
+        "甲",
+        '{"translations":["乙"]}',
+    ]
+    assert await translate_segments(provider, ["A", "B"]) == ["甲", "乙"]
+    assert await translate_segments(provider, ["A", "B"]) == ["甲", "乙"]
+    assert provider.generate.await_count == 4
+
+
+async def test_translation_does_not_retry_provider_errors():
+    from github_weekly.modules.repository.translation import translate_segments
+    from github_weekly.modules.settings.providers import ProviderError
+
+    provider = AsyncMock()
+    provider.generate.side_effect = ProviderError("RATE_LIMITED", "限流")
+    with pytest.raises(ProviderError):
+        await translate_segments(provider, ["A", "B"])
+    assert provider.generate.await_count == 1
+
+
+async def test_saved_translation_survives_restart_and_rejects_stale_writes(db, tmp_path):
+    url = f"/api/v1/repositories/{RID}/readme"
+    body = {"segments": {README: "本地编辑器"}, "content_hash": HASH, "revision": 0}
+    with TestClient(create_app(Settings(data_dir=tmp_path)), base_url="http://localhost") as client:
+        assert client.put(url + "/translation", json=body).json()["data"] == 1
+    with TestClient(create_app(Settings(data_dir=tmp_path)), base_url="http://localhost") as client:
+        assert client.put(url + "/translation", json=body).status_code == 409
+        invalid = {**body, "revision": 1, "segments": {README: ""}}
+        assert client.put(url + "/translation", json=invalid).status_code == 422
+        data = client.get(url).json()["data"]
+        assert data["translation"] == body["segments"] and data["markdown"] == README
+        assert data["translation_revision"] == 1
+        newer = {**body, "revision": 1, "segments": {README: "新版编辑器"}}
+        assert client.put(url + "/translation", json=newer).json()["data"] == 2
+        assert client.get(url).json()["data"]["translation"] == newer["segments"]
+        async with db.transaction(immediate=True) as session:
+            row = await session.get(RepositoryReadmes, RID)
+            row.content = "New README"
+            row.content_hash = sha256(row.content.encode()).hexdigest()
+            row.content_version += 1
+        assert client.get(url).json()["data"]["translation"] is None
+        assert client.put(url + "/translation", json={**body, "revision": 2}).status_code == 409
