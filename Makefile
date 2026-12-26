@@ -1,13 +1,14 @@
 # 根目录仅负责工程任务编排，不参与任一应用依赖解析。
 .DEFAULT_GOAL := help
 
-.PHONY: help check-node check-python setup setup-web setup-server dev-web dev-server \
+.PHONY: help check-node check-python setup setup-web setup-server dev-web dev-web-remote dev-server \
         build-web typecheck-web api-generate test-server lint-server format-check-server \
         typecheck-server check-web check-server check
 
 help:
 	@printf '%s\n' 'make setup                 安装前后端锁定依赖' \
 	  'make dev-web               启动 Vite 前端（5173）' \
+	  'make dev-web-remote        启动前端（5174，正式服务器可读写）' \
 	  'make dev-server            启动 FastAPI 后端（3001）' \
 	  'make api-generate          导出 OpenAPI 并生成 TypeScript 客户端' \
 	  'make check-web             前端类型检查、构建' \
@@ -30,6 +31,9 @@ setup-server: check-python
 
 dev-web: check-node
 	cd apps/web && npm run dev
+
+dev-web-remote: check-node
+	cd apps/web && npm run dev -- --mode remote
 
 dev-server: check-python
 	cd apps/server && uv run --locked uvicorn github_weekly.main:app --host 127.0.0.1 --port 3001 --workers 1
