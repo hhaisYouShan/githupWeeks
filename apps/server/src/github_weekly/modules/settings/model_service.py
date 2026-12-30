@@ -354,7 +354,7 @@ class ModelService:
                 base_url=model.base_url,
                 model_name=model.model_name,
                 api_key=key,
-                timeout=parameters.get("timeout", 60),
+                timeout=parameters.get("timeout", 300 if model.provider == "ollama" else 60),
                 parameters={"temperature": 0.2, **parameters},
             )
         )
@@ -414,7 +414,7 @@ class ModelService:
                     base_url=str(draft.base_url),
                     model_name=draft.model_name,
                     api_key=key,
-                    timeout=float(str(draft.parameters.get("timeout", 60))),
+                    timeout=float(str(draft.parameters.get("timeout", 300 if draft.provider == "ollama" else 60))),
                     parameters={
                         "temperature": 0.2,
                         **{
